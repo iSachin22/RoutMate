@@ -1,6 +1,6 @@
 server:
-  # Render (and Docker) inject a PORT env var — bind to it; default 8081 locally.
-  port: ${PORT:8081}
+  address: 0.0.0.0
+  port: ${PORT:8080}
 
 spring:
   application:
@@ -28,7 +28,7 @@ routemate:
   cors:
     # Origins allowed to call the API directly. In production set:
     #   ROUTEMATE_CORS_ORIGINS=https://your-site.vercel.app
-    allowed-origins: ${ROUTEMATE_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:5500,http://127.0.0.1:5500}
+    allowed-origins: ${ROUTEMATE_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:5500,http://127.0.0.1:5500,https://rout-mate.vercel.app}
   search:
     # Corridor search: how far (km) pickup/drop may be from the trip polyline.
     corridor-km: 50
