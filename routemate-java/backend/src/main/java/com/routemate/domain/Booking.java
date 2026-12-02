@@ -32,11 +32,21 @@ public class Booking {
     @JoinColumn(name = "passenger_id", nullable = false)
     private User passenger;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "booking_type", nullable = false, length = 20)
+    private BookingType bookingType = BookingType.SEAT;
+
     @Column(name = "seats_booked", nullable = false)
     private int seatsBooked;
 
+    @Column(name = "parcel_weight_kg", nullable = false)
+    private double parcelWeightKg = 0.0;
+
     @Column(name = "total_fare", nullable = false, precision = 12, scale = 2)
     private BigDecimal totalFare;
+
+    @Column(name = "otp_code", nullable = false, length = 4)
+    private String otpCode;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -72,6 +82,14 @@ public class Booking {
         this.passenger = passenger;
     }
 
+    public BookingType getBookingType() {
+        return bookingType;
+    }
+
+    public void setBookingType(BookingType bookingType) {
+        this.bookingType = bookingType;
+    }
+
     public int getSeatsBooked() {
         return seatsBooked;
     }
@@ -80,12 +98,28 @@ public class Booking {
         this.seatsBooked = seatsBooked;
     }
 
+    public double getParcelWeightKg() {
+        return parcelWeightKg;
+    }
+
+    public void setParcelWeightKg(double parcelWeightKg) {
+        this.parcelWeightKg = parcelWeightKg;
+    }
+
     public BigDecimal getTotalFare() {
         return totalFare;
     }
 
     public void setTotalFare(BigDecimal totalFare) {
         this.totalFare = totalFare;
+    }
+
+    public String getOtpCode() {
+        return otpCode;
+    }
+
+    public void setOtpCode(String otpCode) {
+        this.otpCode = otpCode;
     }
 
     public BookingStatus getStatus() {
