@@ -2,6 +2,7 @@ package com.routemate.service;
 
 import com.routemate.domain.Booking;
 import com.routemate.domain.BookingStatus;
+import com.routemate.domain.BookingType;
 import com.routemate.domain.Trip;
 import com.routemate.domain.TripStatus;
 import com.routemate.domain.User;
@@ -17,11 +18,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.security.SecureRandom;
 import java.util.List;
 import java.util.UUID;
 
 @Service
 public class BookingService {
+
+    private static final BigDecimal PARCEL_RATE_PER_KG = BigDecimal.valueOf(15);
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final BookingRepository bookingRepository;
     private final TripRepository tripRepository;
@@ -45,36 +50,81 @@ public class BookingService {
                     .orElseThrow(() -> ApiException.notFound("User not found"));
 
             if (trip.getDriver().getId().equals(passengerId)) {
-                throw ApiException.badRequest("You cannot book seats on your own trip");
+                throw ApiException.badRequest("You cannot book on your own trip");
             }
 
             if (trip.getStatus() != TripStatus.SCHEDULED) {
                 throw ApiException.badRequest("This trip is no longer accepting bookings");
             }
 
-            if (bookingRepository.existsByTripIdAndPassengerIdAndStatus(
-                    trip.getId(), passengerId, BookingStatus.CONFIRMED)) {
-                throw ApiException.conflict("You already have an active booking for this trip");
+            BookingType type = request.resolvedType();
+            int seatCount = request.resolvedSeats();
+            double weightKg = request.resolvedParcelWeight();
+            BigDecimal fare;
+
+            if (type == BookingType.PARCEL) {
+                if (weightKg <= 0) {
+                    throw ApiException.badRequest("Parcel weight must be greater than 0 kg");
+                }
+                if (trip.getAvailableBootKg() < weightKg) {
+                    throw ApiException.conflict("Only " + trip.getAvailableBootKg() + " kg of boot space remaining");
+                }
+                trip.setAvailableBootKg(trip.getAvailableBootKg() - weightKg);
+                seatCount = 0;
+                fare = trip.getBaseFare().add(PARCEL_RATE_PER_KG.multiply(BigDecimal.valueOf(weightKg)));
+            } else {
+                if (seatCount < 1) {
+                    throw ApiException.badRequest("At least 1 seat must be booked");
+                }
+                if (trip.getAvailableSeats() < seatCount) {
+                    throw ApiException.conflict("Only " + trip.getAvailableSeats() + " seat(s) remaining");
+                }
+                trip.setAvailableSeats(trip.getAvailableSeats() - seatCount);
+                weightKg = 0.0;
+                fare = trip.getBaseFare().multiply(BigDecimal.valueOf(seatCount));
             }
 
-            if (trip.getAvailableSeats() < request.seats()) {
-                throw ApiException.conflict("Only " + trip.getAvailableSeats() + " seat(s) remaining");
-            }
-
-            trip.setAvailableSeats(trip.getAvailableSeats() - request.seats());
             tripRepository.save(trip);
 
             Booking booking = new Booking();
             booking.setTrip(trip);
             booking.setPassenger(passenger);
-            booking.setSeatsBooked(request.seats());
-            booking.setTotalFare(trip.getBaseFare().multiply(BigDecimal.valueOf(request.seats())));
+            booking.setBookingType(type);
+            booking.setSeatsBooked(seatCount);
+            booking.setParcelWeightKg(weightKg);
+            booking.setTotalFare(fare);
+            booking.setOtpCode(String.format("%04d", RANDOM.nextInt(10000)));
             booking.setStatus(BookingStatus.CONFIRMED);
 
             return BookingResponse.from(bookingRepository.save(booking));
         } catch (OptimisticLockException | ObjectOptimisticLockingFailureException ex) {
-            throw ApiException.conflict("Seats were just booked by someone else. Please try again.");
+            throw ApiException.conflict("Capacity was just updated by someone else. Please try again.");
         }
+    }
+
+    @Transactional
+    public void verifyOtp(UUID bookingId, String otpCode, UUID driverId) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> ApiException.notFound("Booking not found"));
+
+        if (!booking.getTrip().getDriver().getId().equals(driverId)) {
+            throw ApiException.forbidden("You can only verify OTPs for your own trips");
+        }
+
+        if (booking.getStatus() == BookingStatus.COMPLETED) {
+            return;
+        }
+
+        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+            throw ApiException.badRequest("Only confirmed bookings can be verified");
+        }
+
+        if (otpCode == null || !otpCode.trim().equals(booking.getOtpCode())) {
+            throw ApiException.badRequest("Invalid 4-digit OTP code");
+        }
+
+        booking.setStatus(BookingStatus.COMPLETED);
+        bookingRepository.save(booking);
     }
 
     @Transactional(readOnly = true)
@@ -117,7 +167,11 @@ public class BookingService {
         }
 
         Trip trip = booking.getTrip();
-        trip.setAvailableSeats(trip.getAvailableSeats() + booking.getSeatsBooked());
+        if (booking.getBookingType() == BookingType.PARCEL) {
+            trip.setAvailableBootKg(trip.getAvailableBootKg() + booking.getParcelWeightKg());
+        } else {
+            trip.setAvailableSeats(trip.getAvailableSeats() + booking.getSeatsBooked());
+        }
         tripRepository.save(trip);
 
         booking.setStatus(BookingStatus.CANCELLED);
