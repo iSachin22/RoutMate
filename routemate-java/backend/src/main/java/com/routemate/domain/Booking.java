@@ -16,10 +16,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/**
- * A seat or parcel booking on a trip. Settlement happens through a 4-digit
- * {@code otpCode} that the driver verifies at pickup.
- */
 @Entity
 @Table(name = "bookings")
 public class Booking {
@@ -32,46 +28,22 @@ public class Booking {
     @JoinColumn(name = "trip_id", nullable = false)
     private Trip trip;
 
-    @Column(name = "passenger_id", nullable = false)
-    private UUID passengerId;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "passenger_id", nullable = false)
+    private User passenger;
 
-    @Column(name = "passenger_name", length = 120)
-    private String passengerName;
+    @Column(name = "seats_booked", nullable = false)
+    private int seatsBooked;
 
-    @Column(name = "booked_seats", nullable = false)
-    private int bookedSeats;
-
-    @Column(name = "parcel_weight_kg", nullable = false)
-    private double parcelWeightKg;
-
-    @Column(name = "pickup_lat", nullable = false)
-    private double pickupLat;
-
-    @Column(name = "pickup_lng", nullable = false)
-    private double pickupLng;
-
-    @Column(name = "drop_lat", nullable = false)
-    private double dropLat;
-
-    @Column(name = "drop_lng", nullable = false)
-    private double dropLng;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "booking_type", nullable = false, length = 10)
-    private BookingType bookingType;
-
-    @Column(name = "calculated_fare", nullable = false, precision = 12, scale = 2)
-    private BigDecimal calculatedFare;
-
-    @Column(name = "otp_code", nullable = false, length = 4)
-    private String otpCode;
+    @Column(name = "total_fare", nullable = false, precision = 12, scale = 2)
+    private BigDecimal totalFare;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private BookingStatus status = BookingStatus.CONFIRMED;
 
-    @Column(name = "created_at", nullable = false)
-    private Instant createdAt = Instant.now();
+    @Column(name = "booked_at", nullable = false)
+    private Instant bookedAt = Instant.now();
 
     public Booking() {
     }
@@ -92,92 +64,28 @@ public class Booking {
         this.trip = trip;
     }
 
-    public UUID getPassengerId() {
-        return passengerId;
+    public User getPassenger() {
+        return passenger;
     }
 
-    public void setPassengerId(UUID passengerId) {
-        this.passengerId = passengerId;
+    public void setPassenger(User passenger) {
+        this.passenger = passenger;
     }
 
-    public String getPassengerName() {
-        return passengerName;
+    public int getSeatsBooked() {
+        return seatsBooked;
     }
 
-    public void setPassengerName(String passengerName) {
-        this.passengerName = passengerName;
+    public void setSeatsBooked(int seatsBooked) {
+        this.seatsBooked = seatsBooked;
     }
 
-    public int getBookedSeats() {
-        return bookedSeats;
+    public BigDecimal getTotalFare() {
+        return totalFare;
     }
 
-    public void setBookedSeats(int bookedSeats) {
-        this.bookedSeats = bookedSeats;
-    }
-
-    public double getParcelWeightKg() {
-        return parcelWeightKg;
-    }
-
-    public void setParcelWeightKg(double parcelWeightKg) {
-        this.parcelWeightKg = parcelWeightKg;
-    }
-
-    public double getPickupLat() {
-        return pickupLat;
-    }
-
-    public void setPickupLat(double pickupLat) {
-        this.pickupLat = pickupLat;
-    }
-
-    public double getPickupLng() {
-        return pickupLng;
-    }
-
-    public void setPickupLng(double pickupLng) {
-        this.pickupLng = pickupLng;
-    }
-
-    public double getDropLat() {
-        return dropLat;
-    }
-
-    public void setDropLat(double dropLat) {
-        this.dropLat = dropLat;
-    }
-
-    public double getDropLng() {
-        return dropLng;
-    }
-
-    public void setDropLng(double dropLng) {
-        this.dropLng = dropLng;
-    }
-
-    public BookingType getBookingType() {
-        return bookingType;
-    }
-
-    public void setBookingType(BookingType bookingType) {
-        this.bookingType = bookingType;
-    }
-
-    public BigDecimal getCalculatedFare() {
-        return calculatedFare;
-    }
-
-    public void setCalculatedFare(BigDecimal calculatedFare) {
-        this.calculatedFare = calculatedFare;
-    }
-
-    public String getOtpCode() {
-        return otpCode;
-    }
-
-    public void setOtpCode(String otpCode) {
-        this.otpCode = otpCode;
+    public void setTotalFare(BigDecimal totalFare) {
+        this.totalFare = totalFare;
     }
 
     public BookingStatus getStatus() {
@@ -188,11 +96,11 @@ public class Booking {
         this.status = status;
     }
 
-    public Instant getCreatedAt() {
-        return createdAt;
+    public Instant getBookedAt() {
+        return bookedAt;
     }
 
-    public void setCreatedAt(Instant createdAt) {
-        this.createdAt = createdAt;
+    public void setBookedAt(Instant bookedAt) {
+        this.bookedAt = bookedAt;
     }
 }
