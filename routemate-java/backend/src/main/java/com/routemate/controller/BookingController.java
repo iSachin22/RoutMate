@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -47,8 +48,8 @@ public class BookingController extends CurrentUserController {
     @PreAuthorize("hasRole('DRIVER')")
     public ResponseEntity>> tripBookings(@PathVariable UUID tripId,
                                                                            Authentication authentication) {
-        return ResponseEntity.ok(Map.of("bookings",
-                bookingService.getTripBookings(tripId, currentUserId(authentication))));
+        List<BookingResponse> list = bookingService.getTripBookings(tripId, currentUserId(authentication));
+        return ResponseEntity.ok(Collections.singletonMap("bookings", list));
     }
 
     @PostMapping("/{bookingId}/verify-otp")
