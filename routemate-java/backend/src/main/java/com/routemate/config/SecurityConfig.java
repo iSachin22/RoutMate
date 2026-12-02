@@ -27,7 +27,7 @@ import java.util.List;
 
 /**
  * Stateless JWT security:
- *  · /api/v1/auth/** is public; everything else needs a valid token.
+ *  · /api/v1/auth/** and /api/v1/health are public; everything else needs a valid token.
  *  · Role enforcement happens with {@code @PreAuthorize} on controllers.
  *  · Unauthenticated → 403 JSON ("Forbidden"), role mismatch → 403 JSON,
  *    matching the RouteMate QA contract (TC-03 expects HTTP 403).
@@ -61,7 +61,7 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/api/v1/auth/**").permitAll()
+                        .requestMatchers("/api/v1/auth/**", "/api/v1/health").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(this::writeForbidden)
