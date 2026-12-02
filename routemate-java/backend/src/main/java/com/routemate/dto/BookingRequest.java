@@ -1,20 +1,15 @@
 package com.routemate.dto;
 
-import com.routemate.domain.BookingType;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 
-/**
- * POST /api/v1/bookings — create a seat or parcel booking.
- * SEAT:   bookedSeats &gt;= 1, parcelWeightKg = 0.
- * PARCEL: bookedSeats = 0, parcelWeightKg &gt; 0.
- */
+import java.util.UUID;
+
 public record BookingRequest(
-        String tripId,
-        String passengerId,
-        Integer bookedSeats,
-        Double parcelWeightKg,
-        Double pickupLat,
-        Double pickupLng,
-        Double dropLat,
-        Double dropLng,
-        BookingType bookingType) {
+        @NotNull(message = "Trip ID is required")
+        UUID tripId,
+
+        @Min(value = 1, message = "At least 1 seat must be booked")
+        int seats
+) {
 }
