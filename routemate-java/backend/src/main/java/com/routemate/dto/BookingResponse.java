@@ -2,41 +2,39 @@ package com.routemate.dto;
 
 import com.routemate.domain.Booking;
 import com.routemate.domain.BookingStatus;
-import com.routemate.domain.BookingType;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
-/** Booking payload returned to clients, including the 4-digit OTP settlement code. */
 public record BookingResponse(
-        UUID bookingId,
+        UUID id,
         UUID tripId,
+        String originName,
+        String destinationName,
+        Instant departureTime,
+        UUID passengerId,
         String passengerName,
-        int bookedSeats,
-        double parcelWeightKg,
-        double pickupLat,
-        double pickupLng,
-        double dropLat,
-        double dropLng,
-        BookingType bookingType,
-        BigDecimal calculatedFare,
-        String otpCode,
-        BookingStatus status) {
-
+        String driverName,
+        int seatsBooked,
+        BigDecimal totalFare,
+        BookingStatus status,
+        Instant bookedAt
+) {
     public static BookingResponse from(Booking booking) {
         return new BookingResponse(
                 booking.getId(),
                 booking.getTrip().getId(),
-                booking.getPassengerName(),
-                booking.getBookedSeats(),
-                booking.getParcelWeightKg(),
-                booking.getPickupLat(),
-                booking.getPickupLng(),
-                booking.getDropLat(),
-                booking.getDropLng(),
-                booking.getBookingType(),
-                booking.getCalculatedFare(),
-                booking.getOtpCode(),
-                booking.getStatus());
+                booking.getTrip().getOriginName(),
+                booking.getTrip().getDestinationName(),
+                booking.getTrip().getDepartureTime(),
+                booking.getPassenger().getId(),
+                booking.getPassenger().getName(),
+                booking.getTrip().getDriver().getName(),
+                booking.getSeatsBooked(),
+                booking.getTotalFare(),
+                booking.getStatus(),
+                booking.getBookedAt()
+        );
     }
 }
