@@ -47,10 +47,13 @@ export default function BookingForm({ trip, initialPickup, initialDrop, onConfir
     setFieldErrors(errors);
     if (Object.keys(errors).length) return;
 
+    const seatCount = bookingType === 'SEAT' ? Number(seats) : 0;
+
     const payload = {
       tripId: trip.tripId,
       passengerId: localStorage.getItem('userId'),
-      bookedSeats: bookingType === 'SEAT' ? Number(seats) : 0,
+      seats: seatCount,
+      bookedSeats: seatCount,
       parcelWeightKg: bookingType === 'PARCEL' ? Number(weight) : 0,
       pickupLat: CITIES[pickup].lat,
       pickupLng: CITIES[pickup].lng,
