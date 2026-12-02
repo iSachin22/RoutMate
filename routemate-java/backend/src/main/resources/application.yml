@@ -6,12 +6,11 @@ spring:
   application:
     name: routemate-backend
   datasource:
-    # MySQL 8.x — database is created automatically if missing.
-    # DB_URL overrides everything (handy for external DBs like TiDB Cloud).
+    # Defaults to local MySQL 8.x; overridden on Render via DB_URL & DB_DRIVER (Neon PostgreSQL)
     url: ${DB_URL:jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:routemate}?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
     username: ${DB_USER:root}
     password: ${DB_PASS:root}
-    driver-class-name: com.mysql.cj.jdbc.Driver
+    driver-class-name: ${DB_DRIVER:com.mysql.cj.jdbc.Driver}
   jpa:
     hibernate:
       ddl-auto: update
