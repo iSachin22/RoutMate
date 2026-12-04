@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Badge, Button, Card, Col, Container, Form, Row, Spinner } from 'react-bootstrap';
+import { Alert, Badge, Button, Card, Col, Container, Form, ListGroup, Row, Spinner } from 'react-bootstrap';
 import {
-  addSavedRoute,
   api,
   asArray,
   formatDateTime,
   formatMoney,
   pushNotification,
 } from '../api.js';
-import { CITIES } from '../data/cities.js';
 import NavBar from '../components/NavBar.jsx';
 import RouteMap from '../components/RouteMap.jsx';
 import RideCard from '../components/RideCard.jsx';
@@ -17,12 +15,252 @@ import FareOtpCard from '../components/FareOtpCard.jsx';
 import ReceiptModal from '../components/ReceiptModal.jsx';
 import RatingModal, { getSavedRating } from '../components/RatingModal.jsx';
 
-/** Passenger dashboard: Live Map + Smart Filters + Boarding Pass + SOS + Receipts + Ratings. */
-export default function PassengerPage() {
-  const [activeTab, setActiveTab] = useState('search'); // 'search' | 'bookings'
+/**
+ * Reusable Location Picker with:
+ * 1. "📍 Use My Current Location" (GPS + Reverse Geocode)
+ * 2. "✍️ Use Manual Location" (Address Search Autocomplete + Map Click Pin + Custom Lat/Lng)
+ */
+function LocationSelector({
+  label,
+  dotClass,
+  value,
+  onChange,
+  isMapTarget,
+  onSelectForMapClick,
+}) {
+  const [mode, setMode] = useState('manual'); // 'gps' | 'manual'
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const [gpsError, setGpsError] = useState('');
+  const [query, setQuery] = useState(value?.name || '');
+  const [suggestions, setSuggestions] = useState([]);
+  const [searchingPlace, setSearchingPlace] = useState(false);
 
-  const [pickup, setPickup] = useState(0); // Pune
-  const [drop, setDrop] = useState(1); // Mumbai
+  useEffect(() => {
+    if (value?.name) setQuery(value.name);
+  }, [value?.name]);
+
+  const handleUseCurrentGps = () => {
+    setMode('gps');
+    setGpsError('');
+    if (!navigator.geolocation) {
+      setGpsError('Geolocation is not supported by your browser.');
+      return;
+    }
+    setGpsBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(5));
+        const lng = Number(pos.coords.longitude.toFixed(5));
+        let placeName = `Current GPS (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
+        try {
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const addr = data.address || {};
+            const area = addr.suburb || addr.neighbourhood || addr.city_district || addr.town || addr.city;
+            const city = addr.city || addr.state_district || '';
+            if (area && city && area !== city) placeName = `${area}, ${city}`;
+            else if (area || city) placeName = area || city;
+          }
+        } catch {
+          /* fallback to coords label */
+        }
+        onChange({ name: placeName, lat, lng });
+        setQuery(placeName);
+        setGpsBusy(false);
+      },
+      (err) => {
+        setGpsError(err.message || 'Location permission denied. Switch to Manual Location.');
+        setGpsBusy(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handlePlaceSearch = async (text) => {
+    setQuery(text);
+    if (text.trim().length < 3) {
+      setSuggestions([]);
+      return;
+    }
+    setSearchingPlace(true);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=in&limit=5&q=${encodeURIComponent(
+          text.trim()
+        )}`
+      );
+      if (res.ok) {
+        const items = await res.json();
+        setSuggestions(Array.isArray(items) ? items : []);
+      }
+    } catch {
+      /* ignore network blip */
+    } finally {
+      setSearchingPlace(false);
+    }
+  };
+
+  return (
+    <div
+      className="p-3 rounded-4 border"
+      style={{
+        background: isMapTarget ? '#FFFDF7' : '#F9FAFB',
+        borderColor: isMapTarget ? '#F5B81C' : '#E5E7EB',
+      }}
+    >
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <span className="fw-bold small text-dark">
+          <span className={dotClass} />
+          {label}
+        </span>
+
+        {/* 2 Direct Action Pills: Current Location vs Manual Location */}
+        <div className="d-flex gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === 'gps' ? 'dark' : 'outline-dark'}
+            onClick={handleUseCurrentGps}
+            disabled={gpsBusy}
+            style={{ borderRadius: '999px', fontSize: '0.75rem', fontWeight: 700 }}
+          >
+            {gpsBusy ? 'Locating…' : '📍 Use My Current Location'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === 'manual' ? 'warning' : 'outline-secondary'}
+            onClick={() => {
+              setMode('manual');
+              onSelectForMapClick?.();
+            }}
+            style={{ borderRadius: '999px', fontSize: '0.75rem', fontWeight: 700 }}
+          >
+            ✍️ Use Manual Location
+          </Button>
+        </div>
+      </div>
+
+      {gpsError && <Alert variant="danger" className="py-1 px-2 small mb-2">{gpsError}</Alert>}
+
+      {mode === 'gps' ? (
+        <div className="p-2 rounded-3 bg-white border">
+          <div className="fw-bold small text-dark">{value?.name || 'Fetching current GPS…'}</div>
+          {value && (
+            <div className="small font-monospace text-muted">
+              Lat: {value.lat} · Lng: {value.lng}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="position-relative">
+          <div className="d-flex gap-2">
+            <Form.Control
+              size="sm"
+              placeholder="Type area/city (e.g. Hinjawadi Pune, Dadar Mumbai, Nashik)…"
+              value={query}
+              onChange={(e) => handlePlaceSearch(e.target.value)}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant={isMapTarget ? 'dark' : 'outline-dark'}
+              onClick={onSelectForMapClick}
+              title="Tap anywhere on the map above to drop this pin"
+              style={{ whiteSpace: 'nowrap', borderRadius: '10px', fontWeight: 700 }}
+            >
+              {isMapTarget ? '🎯 Clicking Map' : '🗺️ Pick on Map'}
+            </Button>
+          </div>
+
+          {searchingPlace && (
+            <div className="small text-muted mt-1">Searching places…</div>
+          )}
+
+          {suggestions.length > 0 && (
+            <ListGroup
+              className="mt-1 shadow-sm"
+              style={{ position: 'absolute', zIndex: 1050, width: '100%', maxHeight: '190px', overflowY: 'auto' }}
+            >
+              {suggestions.map((item) => {
+                const shortName = item.display_name.split(',').slice(0, 2).join(', ');
+                return (
+                  <ListGroup.Item
+                    key={item.place_id}
+                    action
+                    type="button"
+                    className="py-2 px-3 small"
+                    onClick={() => {
+                      const lat = Number(Number(item.lat).toFixed(5));
+                      const lng = Number(Number(item.lon).toFixed(5));
+                      onChange({ name: shortName, lat, lng });
+                      setQuery(shortName);
+                      setSuggestions([]);
+                    }}
+                  >
+                    <strong>{shortName}</strong>
+                    <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>
+                      {item.display_name}
+                    </div>
+                  </ListGroup.Item>
+                );
+              })}
+            </ListGroup>
+          )}
+
+          {/* Direct Lat/Lng Override Inputs for Exact Testing */}
+          <Row className="g-2 mt-2">
+            <Col xs={6}>
+              <Form.Control
+                type="number"
+                size="sm"
+                step="0.0001"
+                placeholder="Latitude"
+                value={value?.lat ?? ''}
+                onChange={(e) =>
+                  onChange({
+                    name: query || 'Custom Pin',
+                    lat: Number(e.target.value),
+                    lng: value?.lng ?? 73.8567,
+                  })
+                }
+              />
+            </Col>
+            <Col xs={6}>
+              <Form.Control
+                type="number"
+                size="sm"
+                step="0.0001"
+                placeholder="Longitude"
+                value={value?.lng ?? ''}
+                onChange={(e) =>
+                  onChange({
+                    name: query || 'Custom Pin',
+                    lat: value?.lat ?? 18.5204,
+                    lng: Number(e.target.value),
+                  })
+                }
+              />
+            </Col>
+          </Row>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Passenger dashboard: Current GPS vs Manual Location + Live Map + Smart Filters + Boarding Pass. */
+export default function PassengerPage() {
+  const [activeTab, setActiveTab] = useState('search');
+
+  // Default test coordinates (Pune -> Mumbai), replaceable via Current GPS, Search, or Map Click
+  const [pickupPoint, setPickupPoint] = useState({ name: 'Pune (Manual)', lat: 18.5204, lng: 73.8567 });
+  const [dropPoint, setDropPoint] = useState({ name: 'Mumbai (Manual)', lat: 19.076, lng: 72.8777 });
+  const [mapClickTarget, setMapClickTarget] = useState('pickup'); // 'pickup' | 'drop'
+
   const [searchError, setSearchError] = useState('');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState([]);
@@ -32,7 +270,6 @@ export default function PassengerPage() {
   const [maxFare, setMaxFare] = useState('');
   const [minSeats, setMinSeats] = useState(1);
   const [parcelOnly, setParcelOnly] = useState(false);
-  const [saveToast, setSaveToast] = useState('');
 
   const [selectedTrip, setSelectedTrip] = useState(null);
   const [result, setResult] = useState(null);
@@ -61,8 +298,8 @@ export default function PassengerPage() {
         lng: w.lng,
       }));
     }
-    return [CITIES[pickup], CITIES[drop]];
-  }, [pickup, drop, selectedTrip]);
+    return [pickupPoint, dropPoint];
+  }, [pickupPoint, dropPoint, selectedTrip]);
 
   const filteredResults = useMemo(() => {
     return results.filter((trip) => {
@@ -86,25 +323,32 @@ export default function PassengerPage() {
     loadMyBookings();
   }, [loadMyBookings]);
 
-  const swapCities = () => {
-    setPickup(drop);
-    setDrop(pickup);
+  const handleMapPinClick = ({ lat, lng }) => {
+    const label = `Pinned (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
+    if (mapClickTarget === 'pickup') {
+      setPickupPoint({ name: label, lat, lng });
+      setMapClickTarget('drop'); // automatically switch next click to Drop!
+    } else {
+      setDropPoint({ name: label, lat, lng });
+      setMapClickTarget('pickup');
+    }
   };
 
-  const handleSaveCurrentRoute = () => {
-    if (pickup === drop) return;
-    const label = `${CITIES[pickup].name} ⇄ ${CITIES[drop].name}`;
-    addSavedRoute(pickup, drop, label);
-    setSaveToast(`Saved "${label}" to quick corridors!`);
-    setTimeout(() => setSaveToast(''), 3000);
+  const swapLocations = () => {
+    const prevPickup = pickupPoint;
+    setPickupPoint(dropPoint);
+    setDropPoint(prevPickup);
   };
 
   const search = async (e) => {
     if (e) e.preventDefault();
     setSearchError('');
     setBookingAlert(null);
-    if (CITIES[pickup].name === CITIES[drop].name) {
-      setSearchError('Pickup and drop must be different cities.');
+    if (
+      Math.abs(pickupPoint.lat - dropPoint.lat) < 0.001 &&
+      Math.abs(pickupPoint.lng - dropPoint.lng) < 0.001
+    ) {
+      setSearchError('Pickup and drop locations must be different.');
       return;
     }
     setSearching(true);
@@ -113,10 +357,10 @@ export default function PassengerPage() {
     setResult(null);
     try {
       const data = await api.searchTrips({
-        pickupLat: CITIES[pickup].lat,
-        pickupLng: CITIES[pickup].lng,
-        dropLat: CITIES[drop].lat,
-        dropLng: CITIES[drop].lng,
+        pickupLat: pickupPoint.lat,
+        pickupLng: pickupPoint.lng,
+        dropLat: dropPoint.lat,
+        dropLng: dropPoint.lng,
       });
       setResults(asArray(data, 'trips'));
     } catch (err) {
@@ -165,16 +409,8 @@ export default function PassengerPage() {
 
   return (
     <>
-      <NavBar
-        subtitle="Passenger"
-        onSelectSavedRoute={(oIdx, dIdx) => {
-          setPickup(oIdx);
-          setDrop(dIdx);
-          setActiveTab('search');
-        }}
-      />
+      <NavBar subtitle="Passenger" />
       <Container className="rm-container">
-        {/* Top Mobility Tabs */}
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
           <div className="rm-tabs mb-0">
             <button
@@ -195,82 +431,71 @@ export default function PassengerPage() {
               🎟️ My Bookings &amp; OTPs ({myBookings.length})
             </button>
           </div>
-          {saveToast && (
-            <Badge bg="dark" className="px-3 py-2 rounded-pill">
-              ⭐ {saveToast}
-            </Badge>
-          )}
         </div>
 
         {activeTab === 'search' ? (
           <>
-            <RouteMap points={mapPoints} height="285px" />
+            {/* Interactive Map with Click-to-Pin Support */}
+            <RouteMap
+              points={mapPoints}
+              height="295px"
+              onMapClick={handleMapPinClick}
+              clickHint={
+                mapClickTarget === 'pickup'
+                  ? '📍 Tap map to set PICKUP pin'
+                  : '🔵 Tap map to set DROP pin'
+              }
+            />
 
+            {/* Direct Current GPS vs Manual Location Card */}
             <Card className="rm-card p-4 mb-4">
               <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <div>
-                  <div className="rm-section-label">Choose Route</div>
+                  <div className="rm-section-label">Set Locations</div>
                   <h5 className="mb-0">Where are you heading?</h5>
                 </div>
                 <Button
                   type="button"
                   variant="outline-dark"
                   size="sm"
-                  className="rounded-pill fw-bold"
-                  onClick={handleSaveCurrentRoute}
+                  onClick={swapLocations}
+                  style={{ borderRadius: '10px', fontWeight: 700 }}
                 >
-                  ⭐ Save Corridor
+                  ⇄ Swap Pickup &amp; Drop
                 </Button>
               </div>
               <p className="text-muted small mb-3">
-                Select pickup &amp; drop cities to preview the road corridor and available rides.
+                Choose <strong>Use My Current Location</strong> for live GPS, or{' '}
+                <strong>Use Manual Location</strong> to search any area or tap directly on the map.
               </p>
+
               <Form onSubmit={search}>
-                <Row className="g-3 align-items-end">
-                  <Col md={4}>
-                    <Form.Group>
-                      <Form.Label>
-                        <span className="pin-dot-gold" />
-                        Pickup city
-                      </Form.Label>
-                      <Form.Select value={pickup} onChange={(e) => setPickup(Number(e.target.value))}>
-                        {CITIES.map((c, i) => (
-                          <option key={c.name} value={i}>{c.name}</option>
-                        ))}
-                      </Form.Select>
-                    </Form.Group>
+                <Row className="g-3">
+                  <Col lg={6}>
+                    <LocationSelector
+                      label="PICKUP LOCATION"
+                      dotClass="pin-dot-gold"
+                      value={pickupPoint}
+                      onChange={setPickupPoint}
+                      isMapTarget={mapClickTarget === 'pickup'}
+                      onSelectForMapClick={() => setMapClickTarget('pickup')}
+                    />
                   </Col>
-                  <Col md={1} className="text-center">
-                    <Button
-                      type="button"
-                      variant="outline-dark"
-                      className="w-100"
-                      title="Swap cities"
-                      onClick={swapCities}
-                      style={{ borderRadius: '12px', padding: '0.62rem' }}
-                    >
-                      ⇄
-                    </Button>
-                  </Col>
-                  <Col md={4}>
-                    <Form.Group>
-                      <Form.Label>
-                        <span className="pin-dot-blue" />
-                        Drop city
-                      </Form.Label>
-                      <Form.Select value={drop} onChange={(e) => setDrop(Number(e.target.value))}>
-                        {CITIES.map((c, i) => (
-                          <option key={c.name} value={i}>{c.name}</option>
-                        ))}
-                      </Form.Select>
-                    </Form.Group>
-                  </Col>
-                  <Col md={3}>
-                    <Button className="btn-rm w-100" type="submit" disabled={searching}>
-                      {searching ? 'Searching…' : 'Find a Ride'}
-                    </Button>
+                  <Col lg={6}>
+                    <LocationSelector
+                      label="DROP LOCATION"
+                      dotClass="pin-dot-blue"
+                      value={dropPoint}
+                      onChange={setDropPoint}
+                      isMapTarget={mapClickTarget === 'drop'}
+                      onSelectForMapClick={() => setMapClickTarget('drop')}
+                    />
                   </Col>
                 </Row>
+
+                <Button className="btn-rm w-100 mt-3" type="submit" disabled={searching}>
+                  {searching ? 'Searching Corridor…' : '🔍 Find Rides on This Route'}
+                </Button>
               </Form>
               {searchError && <Alert variant="danger" className="mt-3 mb-0">{searchError}</Alert>}
             </Card>
@@ -323,11 +548,13 @@ export default function PassengerPage() {
                 </div>
               )}
               {!searching && !searched && (
-                <div className="empty-state">Tap &quot;Find a Ride&quot; above to see matching drivers on your corridor.</div>
+                <div className="empty-state">
+                  Set your Pickup &amp; Drop above and tap &quot;Find Rides on This Route&quot;.
+                </div>
               )}
               {!searching && searched && filteredResults.length === 0 && (
                 <div className="empty-state">
-                  No rides match your current filters. Try clearing Max Fare or swapping cities.
+                  No rides match these coordinates/filters. Try picking points closer to the highway corridor.
                 </div>
               )}
               {!searching &&
@@ -362,8 +589,8 @@ export default function PassengerPage() {
                 {bookingAlert && <Alert variant={bookingAlert.type}>{bookingAlert.message}</Alert>}
                 <BookingForm
                   trip={selectedTrip}
-                  initialPickup={pickup}
-                  initialDrop={drop}
+                  pickupPoint={pickupPoint}
+                  dropPoint={dropPoint}
                   onConfirmed={async (booking, bookingType) => {
                     setResult({ booking, bookingType });
                     pushNotification(
@@ -373,10 +600,10 @@ export default function PassengerPage() {
                     loadMyBookings();
                     try {
                       const data = await api.searchTrips({
-                        pickupLat: CITIES[pickup].lat,
-                        pickupLng: CITIES[pickup].lng,
-                        dropLat: CITIES[drop].lat,
-                        dropLng: CITIES[drop].lng,
+                        pickupLat: pickupPoint.lat,
+                        pickupLng: pickupPoint.lng,
+                        dropLat: dropPoint.lat,
+                        dropLng: dropPoint.lng,
                       });
                       setResults(asArray(data, 'trips'));
                     } catch {
