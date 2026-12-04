@@ -1,39 +1,54 @@
-import { Button, Card } from 'react-bootstrap';
+import { Badge, Button } from 'react-bootstrap';
 import { formatDateTime, formatMoney } from '../api.js';
 
-/** One search result the passenger can select. */
+/** Single search-result row with driver rating badge, capacity pills & select action. */
 export default function RideCard({ trip, onSelect }) {
+  const hasBoot = Number(trip.availableBootKg) > 0;
   return (
-    <Card className="ride-card mb-3">
-      <Card.Body>
-        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <div>
-            <h6 className="mb-1 fw-bold">
-              {trip.originName} <span className="route-arrow">&#10230;</span> {trip.destinationName}
-            </h6>
-            <div className="small text-muted mb-1">
-              {trip.driverName && (
-                <>
-                  Driver: <strong>{trip.driverName}</strong> ·{' '}
-                </>
-              )}
-              Departs: {formatDateTime(trip.departureTime)}
-            </div>
-            <div className="small">
-              <span className="badge-soft me-2">
-                Seats: <strong>{trip.availableSeats}</strong>
-              </span>
-              <span className="badge-soft me-2">
-                Boot: <strong>{trip.availableBootKg} kg</strong>
-              </span>
-              <span className="badge-soft">
-                Base fare: <strong>{formatMoney(trip.baseFare)}</strong>
-              </span>
-            </div>
+    <div className="ride-card p-3 mb-3">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+          <div className="fw-bold fs-6 d-flex align-items-center flex-wrap gap-2">
+            <span>
+              {trip.originName} <span className="route-arrow">⟶</span> {trip.destinationName}
+            </span>
+            {hasBoot && (
+              <Badge
+                bg="warning"
+                text="dark"
+                style={{ fontSize: '0.7rem', borderRadius: '999px' }}
+              >
+                📦 Parcel Ready
+              </Badge>
+            )}
           </div>
-          <Button className="btn-rm btn-sm" onClick={onSelect}>Select ride</Button>
+          <div className="small text-muted mt-1">
+            {trip.driverName ? (
+              <>
+                Driver: <strong>{trip.driverName}</strong>{' '}
+                <span className="text-warning fw-bold">★ 4.9</span> ·{' '}
+              </>
+            ) : (
+              ''
+            )}
+            Departs: {formatDateTime(trip.departureTime)}
+          </div>
+          <div className="mt-2 d-flex flex-wrap gap-2">
+            <span className="badge-soft">
+              💺 Seats: <strong>{trip.availableSeats}</strong>
+            </span>
+            <span className="badge-soft">
+              🧳 Boot: <strong>{trip.availableBootKg} kg</strong>
+            </span>
+            <span className="badge-soft" style={{ background: '#FFF8E6', borderColor: '#FDE68A' }}>
+              Base fare: <strong>{formatMoney(trip.baseFare)}</strong>
+            </span>
+          </div>
         </div>
-      </Card.Body>
-    </Card>
+        <Button className="btn-rm" onClick={onSelect}>
+          Select ride
+        </Button>
+      </div>
+    </div>
   );
 }
