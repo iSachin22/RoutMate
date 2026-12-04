@@ -124,7 +124,7 @@ async function request(method, path, options = {}) {
   return payload;
 }
 
-/* ---------------- Tab-Isolated Session (Driver & Passenger can run side-by-side) ---------------- */
+/* ---------------- Tab-Isolated Session ---------------- */
 
 export function saveSession(data, email = '') {
   if (!data?.token) return null;
@@ -291,11 +291,11 @@ export const api = {
   searchTrips: (payload) => request('POST', '/trips/search', { body: payload }),
   getDriverTrips: (driverId) => request('GET', `/trips/driver/${encodeURIComponent(driverId)}`, { role: 'DRIVER' }),
   updateTrip: (tripId, payload) =>
-    request('PUT', `/trips/${encodeURIComponent(tripId)}`, { body: payload, role: 'DRIVER' }),
+    request('POST', `/trips/${encodeURIComponent(tripId)}/update`, { body: payload, role: 'DRIVER' }),
   updateTripStatus: (tripId, status) =>
-    request('PATCH', `/trips/${encodeURIComponent(tripId)}/status`, { body: { status }, role: 'DRIVER' }),
+    request('POST', `/trips/${encodeURIComponent(tripId)}/status`, { body: { status }, role: 'DRIVER' }),
   deleteTrip: (tripId) =>
-    request('DELETE', `/trips/${encodeURIComponent(tripId)}`, { role: 'DRIVER' }),
+    request('POST', `/trips/${encodeURIComponent(tripId)}/delete`, { role: 'DRIVER' }),
 
   createBooking(payload) {
     const verdict = validators.validateBookingPayload(payload);
