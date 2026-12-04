@@ -2,13 +2,13 @@ import { useMemo, useState } from 'react';
 import { Alert, Badge, Button, Col, Form, Row } from 'react-bootstrap';
 import {
   api,
-  calculateDetourKm,
+  calculateSegmentAndDetourPricing,
   DETOUR_RATE_PER_KM,
   estimateFare,
   formatMoney,
 } from '../api.js';
 
-/** Seat / Parcel toggle + Dynamic Off-Route Fuel Detour Fare Calculation. */
+/** Seat / Parcel toggle + Proportional Segment KM Fare & Detour Fuel Calculation. */
 export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed }) {
   const [bookingType, setBookingType] = useState('SEAT');
   const [bookedSeats, setBookedSeats] = useState(1);
@@ -17,18 +17,17 @@ export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed 
   const [alert, setAlert] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const detourKm = useMemo(
-    () => calculateDetourKm(trip, pickupPoint, dropPoint),
+  const pricing = useMemo(
+    () => calculateSegmentAndDetourPricing(trip, pickupPoint, dropPoint),
     [trip, pickupPoint, dropPoint]
   );
-  const detourCharge = Math.round(detourKm * DETOUR_RATE_PER_KM);
 
   const estimate = estimateFare({
     bookingType,
-    baseFare: trip.baseFare,
+    baseFare: pricing.segmentBaseFare,
     bookedSeats,
     parcelWeightKg,
-    detourKm,
+    detourCharge: pricing.detourCharge,
   });
 
   const submit = async (e) => {
@@ -71,13 +70,12 @@ export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed 
     setSubmitting(true);
     try {
       const booking = await api.createBooking(payload);
-      // Merge client detour surcharge if backend returned base-only fare
-      const finalServerFare = Number(booking?.calculatedFare ?? 0);
+      // Use proportional segment fare + detour fuel adjustment
       const mergedBooking = {
         ...booking,
-        calculatedFare: finalServerFare > 0 ? Math.max(finalServerFare, estimate) : estimate,
-        detourKm,
-        detourCharge,
+        calculatedFare: estimate,
+        passengerTripKm: pricing.passengerTripKm,
+        detourKm: pricing.detourKm,
       };
       onConfirmed(mergedBooking, bookingType);
     } catch (err) {
@@ -175,28 +173,38 @@ export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed 
         </Row>
       )}
 
-      {/* Off-Route Detour & Fuel Surcharge Breakdown */}
+      {/* Segment KM Fare + Off-Route Fuel Detour Breakdown */}
       <div
         className="mt-3 p-3 rounded-4"
         style={{
-          background: detourKm > 0.5 ? '#FFF8E6' : '#F3F4F6',
-          border: detourKm > 0.5 ? '1.5px solid #FDE68A' : '1px solid #E5E7EB',
+          background: '#FFF8E6',
+          border: '1.5px solid #FDE68A',
         }}
       >
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
-          <span>
-            ⛽ <strong>Route Detour Fuel Adjustment:</strong>{' '}
-            {detourKm > 0.5 ? (
-              <>
-                +{detourKm} km off-corridor (+{formatMoney(detourCharge)} @ ₹{DETOUR_RATE_PER_KM}/km)
-              </>
-            ) : (
-              '0 km (Directly on driver route · No extra fuel charge)'
-            )}
-          </span>
-          {detourKm > 0.5 && (
+          <div>
+            <div>
+              🛣️ <strong>Your Segment Distance:</strong> ~{pricing.passengerTripKm} km of{' '}
+              {pricing.fullTripKm} km total route →{' '}
+              <strong>Segment Base: {formatMoney(pricing.segmentBaseFare)}</strong>
+              {pricing.segmentBaseFare < Number(trip.baseFare) && (
+                <span className="text-muted"> (Full route: {formatMoney(trip.baseFare)})</span>
+              )}
+            </div>
+            <div className="mt-1">
+              ⛽ <strong>Off-Route Fuel Detour:</strong>{' '}
+              {pricing.detourKm > 0.5 ? (
+                <>
+                  +{pricing.detourKm} km (+{formatMoney(pricing.detourCharge)} @ ₹{DETOUR_RATE_PER_KM}/km)
+                </>
+              ) : (
+                '0 km (Directly on driver corridor)'
+              )}
+            </div>
+          </div>
+          {pricing.detourKm > 0.5 && (
             <Badge bg="warning" text="dark">
-              +{formatMoney(detourCharge)} Fuel Detour
+              +{formatMoney(pricing.detourCharge)} Fuel Detour
             </Badge>
           )}
         </div>
@@ -204,7 +212,7 @@ export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed 
 
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4 pt-3 border-top">
         <div>
-          <span className="text-muted small">Total Fare</span>{' '}
+          <span className="text-muted small">Segment Total Fare</span>{' '}
           <strong className="estimate-amount">{formatMoney(estimate)}</strong>
         </div>
         <Button className="btn-rm px-4" type="submit" disabled={submitting}>
