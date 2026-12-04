@@ -1,23 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
 
 /**
- * Interactive OpenStreetMap + OSRM Road Routing + Live Driver GPS & Google Maps Directions.
+ * Interactive OpenStreetMap + OSRM Road Routing + Live Driver GPS + Click-to-Pin.
  * Props:
- *  - points: [{ name, lat, lng }, ...] (at least 2 points)
+ *  - points: [{ name, lat, lng }, ...]
  *  - height: CSS height (default '290px')
- *  - enableDriverGps: boolean — shows Live GPS tracking & Google Maps turn-by-turn launch
+ *  - enableDriverGps: boolean
+ *  - onMapClick: ({ lat, lng }) => void — triggered when user taps map to set manual location
+ *  - clickHint: string — optional badge shown on map when click-to-pin is active
  */
-export default function RouteMap({ points = [], height = '290px', enableDriverGps = false }) {
+export default function RouteMap({
+  points = [],
+  height = '290px',
+  enableDriverGps = false,
+  onMapClick = null,
+  clickHint = '',
+}) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const layerGroupRef = useRef(null);
   const gpsLayerRef = useRef(null);
   const watchIdRef = useRef(null);
+  const onMapClickRef = useRef(onMapClick);
 
-  const [routeStats, setRouteStats] = useState(null); // { distanceKm, durationText }
+  const [routeStats, setRouteStats] = useState(null);
   const [trackingGps, setTrackingGps] = useState(false);
-  const [driverPos, setDriverPos] = useState(null); // { lat, lng }
+  const [driverPos, setDriverPos] = useState(null);
   const [gpsError, setGpsError] = useState('');
+
+  useEffect(() => {
+    onMapClickRef.current = onMapClick;
+  }, [onMapClick]);
 
   useEffect(() => {
     const L = window.L;
@@ -34,6 +47,15 @@ export default function RouteMap({ points = [], height = '290px', enableDriverGp
       maxZoom: 19,
     }).addTo(map);
 
+    map.on('click', (e) => {
+      if (onMapClickRef.current && e?.latlng) {
+        onMapClickRef.current({
+          lat: Number(e.latlng.lat.toFixed(5)),
+          lng: Number(e.latlng.lng.toFixed(5)),
+        });
+      }
+    });
+
     layerGroupRef.current = L.layerGroup().addTo(map);
     gpsLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -47,7 +69,7 @@ export default function RouteMap({ points = [], height = '290px', enableDriverGp
     };
   }, []);
 
-  // Draw main trip route
+  // Draw main route
   useEffect(() => {
     const L = window.L;
     const map = mapRef.current;
@@ -127,7 +149,7 @@ export default function RouteMap({ points = [], height = '290px', enableDriverGp
     return () => controller.abort();
   }, [points]);
 
-  // Draw Driver Live GPS position & dashed approach line to Pickup
+  // Draw Driver Live GPS position
   useEffect(() => {
     const L = window.L;
     const map = mapRef.current;
@@ -220,10 +242,32 @@ export default function RouteMap({ points = [], height = '290px', enableDriverGp
   };
 
   return (
-    <div className="rm-map-box position-relative" style={{ height }}>
+    <div className="rm-map-box position-relative" style={{ height, cursor: onMapClick ? 'crosshair' : 'grab' }}>
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
 
-      {/* Bottom-left Distance & ETA Pill */}
+      {clickHint && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 12,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 900,
+            background: '#111111',
+            color: '#F5B81C',
+            padding: '0.35rem 0.9rem',
+            borderRadius: '999px',
+            fontSize: '0.76rem',
+            fontWeight: 800,
+            border: '1.5px solid #F5B81C',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {clickHint}
+        </div>
+      )}
+
       {routeStats && (
         <div
           style={{
@@ -245,7 +289,6 @@ export default function RouteMap({ points = [], height = '290px', enableDriverGp
         </div>
       )}
 
-      {/* Top-right Driver GPS & Google Maps Directions Toolbar */}
       {enableDriverGps && (
         <div
           style={{
