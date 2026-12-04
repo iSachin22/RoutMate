@@ -10,12 +10,12 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
@@ -56,12 +56,26 @@ public class TripController extends CurrentUserController {
         return ResponseEntity.ok(tripService.publishTrip(request, currentUserId(authentication)));
     }
 
-    /** PUT /api/v1/trips/{tripId} — update seats, boot capacity, fare, or departure time. */
+    /** PUT or POST /api/v1/trips/{tripId}/update — update seats, boot capacity, fare, or departure time. */
     @PutMapping("/{tripId}")
     @PreAuthorize("hasRole('DRIVER')")
-    public ResponseEntity<TripResponse> updateTrip(@PathVariable UUID tripId,
-                                                   @RequestBody TripUpdatePayload payload,
-                                                   Authentication authentication) {
+    public ResponseEntity<TripResponse> updateTripPut(@PathVariable UUID tripId,
+                                                      @RequestBody TripUpdatePayload payload,
+                                                      Authentication authentication) {
+        return doUpdateTrip(tripId, payload, authentication);
+    }
+
+    @PostMapping("/{tripId}/update")
+    @PreAuthorize("hasRole('DRIVER')")
+    public ResponseEntity<TripResponse> updateTripPost(@PathVariable UUID tripId,
+                                                       @RequestBody TripUpdatePayload payload,
+                                                       Authentication authentication) {
+        return doUpdateTrip(tripId, payload, authentication);
+    }
+
+    private ResponseEntity<TripResponse> doUpdateTrip(UUID tripId,
+                                                      TripUpdatePayload payload,
+                                                      Authentication authentication) {
         TripResponse updated = tripService.updateTrip(
                 tripId,
                 payload.availableSeats(),
@@ -73,8 +87,8 @@ public class TripController extends CurrentUserController {
         return ResponseEntity.ok(updated);
     }
 
-    /** PATCH /api/v1/trips/{tripId}/status — Start, Complete, or Cancel a ride. */
-    @PatchMapping("/{tripId}/status")
+    /** PATCH or POST /api/v1/trips/{tripId}/status — Start, Complete, or Cancel a ride. */
+    @RequestMapping(value = "/{tripId}/status", method = {RequestMethod.PATCH, RequestMethod.POST})
     @PreAuthorize("hasRole('DRIVER')")
     public ResponseEntity<TripResponse> updateStatus(@PathVariable UUID tripId,
                                                      @RequestBody TripStatusPayload payload,
@@ -87,11 +101,19 @@ public class TripController extends CurrentUserController {
         return ResponseEntity.ok(updated);
     }
 
-    /** DELETE /api/v1/trips/{tripId} — Delete empty trip or cancel trip with bookings. */
+    /** DELETE or POST /api/v1/trips/{tripId}/delete — Delete empty trip or cancel trip with bookings. */
     @DeleteMapping("/{tripId}")
     @PreAuthorize("hasRole('DRIVER')")
-    public ResponseEntity<MessageResponse> deleteTrip(@PathVariable UUID tripId,
-                                                      Authentication authentication) {
+    public ResponseEntity<MessageResponse> deleteTripDelete(@PathVariable UUID tripId,
+                                                            Authentication authentication) {
+        tripService.deleteOrCancelTrip(tripId, currentUserId(authentication));
+        return ResponseEntity.ok(new MessageResponse("Trip removed/cancelled."));
+    }
+
+    @PostMapping("/{tripId}/delete")
+    @PreAuthorize("hasRole('DRIVER')")
+    public ResponseEntity<MessageResponse> deleteTripPost(@PathVariable UUID tripId,
+                                                          Authentication authentication) {
         tripService.deleteOrCancelTrip(tripId, currentUserId(authentication));
         return ResponseEntity.ok(new MessageResponse("Trip removed/cancelled."));
     }
