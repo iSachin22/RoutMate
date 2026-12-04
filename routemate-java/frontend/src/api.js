@@ -1,5 +1,5 @@
 /* =============================================================
- * RouteMate frontend · api.js (Multi-tab session + Saved Routes + Notifications)
+ * RouteMate frontend · api.js (Multi-tab session + Saved Routes + Detour Pricing)
  * ============================================================= */
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1';
@@ -15,6 +15,7 @@ export const STORAGE_KEYS = {
 };
 
 export const PARCEL_RATE_PER_KG = 15;
+export const DETOUR_RATE_PER_KM = 8; // ₹8/km extra fuel compensation when driver goes off-route
 
 export class ApiError extends Error {
   constructor(message, { kind = 'UNKNOWN', status = 0, userMessage = message, errors = [] } = {}) {
@@ -311,7 +312,44 @@ export const api = {
     }),
 };
 
-/* ---------------- Small UI Helpers ---------------- */
+/* ---------------- Dynamic Detour Distance & Fare Helpers ---------------- */
+
+function haversineDistanceKm(lat1, lng1, lat2, lng2) {
+  if (![lat1, lng1, lat2, lng2].every((v) => typeof v === 'number' && Number.isFinite(v))) return 0;
+  const R = 6371;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+/**
+ * Computes extra detour kilometers driver must travel off their planned route
+ * to pick up & drop the passenger: max(0, D_with_passenger - D_base).
+ */
+export function calculateDetourKm(trip, pickupPoint, dropPoint) {
+  const wps = trip?.routeWaypoints;
+  if (!Array.isArray(wps) || wps.length < 2 || !pickupPoint || !dropPoint) return 0;
+
+  let baseKm = 0;
+  for (let i = 1; i < wps.length; i += 1) {
+    baseKm += haversineDistanceKm(wps[i - 1].lat, wps[i - 1].lng, wps[i].lat, wps[i].lng);
+  }
+
+  const origin = wps[0];
+  const dest = wps[wps.length - 1];
+  const withPassengerKm =
+    haversineDistanceKm(origin.lat, origin.lng, pickupPoint.lat, pickupPoint.lng) +
+    haversineDistanceKm(pickupPoint.lat, pickupPoint.lng, dropPoint.lat, dropPoint.lng) +
+    haversineDistanceKm(dropPoint.lat, dropPoint.lng, dest.lat, dest.lng);
+
+  // Apply 1.2x road-winding factor so straight-line detour reflects real road km
+  const extraKm = Math.max(0, (withPassengerKm - baseKm) * 1.2);
+  return Math.round(extraKm * 10) / 10;
+}
 
 export function asArray(data, listKey) {
   if (!data) return [];
@@ -331,8 +369,11 @@ export function formatMoney(amount) {
   return `₹${Number(amount).toLocaleString('en-IN')}`;
 }
 
-export function estimateFare({ bookingType, baseFare, bookedSeats, parcelWeightKg }) {
+export function estimateFare({ bookingType, baseFare, bookedSeats, parcelWeightKg, detourKm = 0 }) {
   const base = Number(baseFare) || 0;
-  if (bookingType === 'PARCEL') return base + (Number(parcelWeightKg) || 0) * PARCEL_RATE_PER_KG;
-  return base * (Number(bookedSeats) || 1);
+  const detourCharge = Math.round((Number(detourKm) || 0) * DETOUR_RATE_PER_KM);
+  if (bookingType === 'PARCEL') {
+    return base + (Number(parcelWeightKg) || 0) * PARCEL_RATE_PER_KG + detourCharge;
+  }
+  return base * (Number(bookedSeats) || 1) + detourCharge;
 }
