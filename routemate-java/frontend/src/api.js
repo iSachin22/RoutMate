@@ -1,20 +1,17 @@
 /* =============================================================
- * RouteMate frontend · api.js
- * Centralized API layer (same error taxonomy as the original spec):
- *  · auto-attaches Content-Type: application/json + Bearer JWT
- *  · 401 → "Session expired…" / "Invalid email or password"
- *  · 403 → "Unauthorized / Role Mismatch…"
- *  · fetch failure → "Network Error: could not reach the backend"
- *  · client-side validators run BEFORE any fetch (TC-05)
+ * RouteMate frontend · api.js (Multi-tab session + Saved Routes + Notifications)
  * ============================================================= */
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1';
 
 export const STORAGE_KEYS = {
-  token: 'jwtToken',
-  userId: 'userId',
-  userRole: 'userRole',
-  userName: 'userName',
+  token: 'rm_jwtToken',
+  userId: 'rm_userId',
+  userRole: 'rm_userRole',
+  userName: 'rm_userName',
+  userEmail: 'rm_userEmail',
+  savedRoutes: 'rm_savedRoutes',
+  notifications: 'rm_notifications',
 };
 
 export const PARCEL_RATE_PER_KG = 15;
@@ -88,7 +85,7 @@ async function request(method, path, options = {}) {
 
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (auth) {
-    const token = localStorage.getItem(STORAGE_KEYS.token);
+    const token = sessionStorage.getItem(STORAGE_KEYS.token);
     if (token) headers.Authorization = `Bearer ${token}`;
   }
 
@@ -110,8 +107,7 @@ async function request(method, path, options = {}) {
   } catch (networkErr) {
     throw new ApiError(`Network Error: ${networkErr.message}`, {
       kind: 'NETWORK', status: 0,
-      userMessage:
-        'Network Error: could not reach the RouteMate backend. Make sure the Spring Boot server is running on http://localhost:8081.',
+      userMessage: 'Network Error: could not reach the RouteMate backend.',
     });
   }
 
@@ -128,37 +124,105 @@ async function request(method, path, options = {}) {
   return payload;
 }
 
-/* ---------------- session ---------------- */
+/* ---------------- Tab-Isolated Session (Driver & Passenger can run side-by-side) ---------------- */
 
-export function saveSession(data) {
+export function saveSession(data, email = '') {
   if (!data?.token) return null;
-  localStorage.setItem(STORAGE_KEYS.token, data.token);
-  localStorage.setItem(STORAGE_KEYS.userId, data.userId || '');
-  localStorage.setItem(STORAGE_KEYS.userRole, data.role || '');
-  localStorage.setItem(STORAGE_KEYS.userName, data.name || '');
+  sessionStorage.setItem(STORAGE_KEYS.token, data.token);
+  sessionStorage.setItem(STORAGE_KEYS.userId, data.userId || '');
+  sessionStorage.setItem(STORAGE_KEYS.userRole, data.role || '');
+  sessionStorage.setItem(STORAGE_KEYS.userName, data.name || '');
+  if (email) sessionStorage.setItem(STORAGE_KEYS.userEmail, email);
   return data;
 }
 
 export function getSession() {
-  const token = localStorage.getItem(STORAGE_KEYS.token);
+  const token = sessionStorage.getItem(STORAGE_KEYS.token);
   if (!token) return null;
   return {
     token,
-    userId: localStorage.getItem(STORAGE_KEYS.userId),
-    role: localStorage.getItem(STORAGE_KEYS.userRole),
-    name: localStorage.getItem(STORAGE_KEYS.userName),
+    userId: sessionStorage.getItem(STORAGE_KEYS.userId),
+    role: sessionStorage.getItem(STORAGE_KEYS.userRole),
+    name: sessionStorage.getItem(STORAGE_KEYS.userName),
+    email: sessionStorage.getItem(STORAGE_KEYS.userEmail) || '',
   };
 }
 
 export function clearSession() {
-  Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
+  [STORAGE_KEYS.token, STORAGE_KEYS.userId, STORAGE_KEYS.userRole, STORAGE_KEYS.userName, STORAGE_KEYS.userEmail]
+    .forEach((k) => sessionStorage.removeItem(k));
 }
 
 export function logout() {
   clearSession();
 }
 
-/* ---------------- validators (run BEFORE any fetch — TC-05) ---------------- */
+/* ---------------- Saved Favorite Corridors ---------------- */
+
+const DEFAULT_SAVED_ROUTES = [
+  { id: 'r1', originIdx: 0, destIdx: 1, label: 'Pune ⇄ Mumbai' },
+  { id: 'r2', originIdx: 4, destIdx: 0, label: 'Ahilyanagar ⇄ Pune' },
+  { id: 'r3', originIdx: 0, destIdx: 2, label: 'Pune ⇄ Nashik' },
+];
+
+export function getSavedRoutes() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.savedRoutes);
+    if (!raw) return DEFAULT_SAVED_ROUTES;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length ? parsed : DEFAULT_SAVED_ROUTES;
+  } catch {
+    return DEFAULT_SAVED_ROUTES;
+  }
+}
+
+export function addSavedRoute(originIdx, destIdx, label) {
+  const list = getSavedRoutes();
+  const exists = list.some((r) => r.originIdx === originIdx && r.destIdx === destIdx);
+  if (exists) return list;
+  const updated = [{ id: `r_${Date.now()}`, originIdx, destIdx, label }, ...list].slice(0, 6);
+  localStorage.setItem(STORAGE_KEYS.savedRoutes, JSON.stringify(updated));
+  return updated;
+}
+
+/* ---------------- In-App Notifications ---------------- */
+
+export function getNotifications() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.notifications);
+    return raw ? JSON.parse(raw) : [
+      {
+        id: 'welcome',
+        title: 'Welcome to RouteMate',
+        body: 'All bookings are protected with 4-digit OTP pickup verification.',
+        time: 'Just now',
+        read: false,
+      },
+    ];
+  } catch {
+    return [];
+  }
+}
+
+export function pushNotification(title, body) {
+  const list = getNotifications();
+  const next = [
+    { id: `n_${Date.now()}`, title, body, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), read: false },
+    ...list,
+  ].slice(0, 12);
+  localStorage.setItem(STORAGE_KEYS.notifications, JSON.stringify(next));
+  window.dispatchEvent(new Event('rm-notifications-updated'));
+  return next;
+}
+
+export function markAllNotificationsRead() {
+  const next = getNotifications().map((n) => ({ ...n, read: true }));
+  localStorage.setItem(STORAGE_KEYS.notifications, JSON.stringify(next));
+  window.dispatchEvent(new Event('rm-notifications-updated'));
+  return next;
+}
+
+/* ---------------- Validators ---------------- */
 
 export const validators = {
   isValidLat: (lat) => typeof lat === 'number' && Number.isFinite(lat) && lat >= -90 && lat <= 90,
@@ -174,17 +238,14 @@ export const validators = {
     } else {
       p.routeWaypoints.forEach((wp, i) => {
         if (!wp || !validators.isValidLng(wp.lng) || !validators.isValidLat(wp.lat)) {
-          errors.push(
-            `Waypoint ${i + 1} is invalid (lng: ${wp?.lng}, lat: ${wp?.lat}). ` +
-            'Latitude must be -90 to 90 and longitude -180 to 180.'
-          );
+          errors.push(`Waypoint ${i + 1} is invalid.`);
         }
       });
     }
-    if (!Number.isInteger(p.availableSeats) || p.availableSeats < 0) errors.push('availableSeats must be a whole number of 0 or more.');
+    if (!Number.isInteger(p.availableSeats) || p.availableSeats < 0) errors.push('availableSeats must be 0 or more.');
     if (!(typeof p.availableBootKg === 'number' && p.availableBootKg >= 0)) errors.push('availableBootKg must be 0 or more.');
     if (typeof p.baseFare !== 'number' || !(p.baseFare > 0)) errors.push('baseFare must be a positive amount.');
-    if (!p.departureTime || Number.isNaN(new Date(p.departureTime).getTime())) errors.push('departureTime must be a valid date/time.');
+    if (!p.departureTime || Number.isNaN(new Date(p.departureTime).getTime())) errors.push('departureTime must be valid.');
     return { valid: errors.length === 0, errors };
   },
 
@@ -194,17 +255,15 @@ export const validators = {
     if (!p.tripId) errors.push('tripId is required.');
     if (p.bookingType !== 'SEAT' && p.bookingType !== 'PARCEL') errors.push('bookingType must be "SEAT" or "PARCEL".');
     if (p.bookingType === 'SEAT') {
-      if (!Number.isInteger(p.bookedSeats) || p.bookedSeats < 1) errors.push('A SEAT booking needs bookedSeats of at least 1.');
+      if (!Number.isInteger(p.bookedSeats) || p.bookedSeats < 1) errors.push('A SEAT booking needs at least 1 seat.');
       if (p.parcelWeightKg) errors.push('A SEAT booking must have parcelWeightKg of 0.');
     }
     if (p.bookingType === 'PARCEL') {
       if (p.bookedSeats !== 0) errors.push('A PARCEL booking must have bookedSeats of 0.');
       if (!(p.parcelWeightKg > 0)) errors.push('A PARCEL booking needs parcelWeightKg greater than 0.');
     }
-    if (!validators.isValidLat(p.pickupLat)) errors.push('pickupLat must be between -90 and 90.');
-    if (!validators.isValidLng(p.pickupLng)) errors.push('pickupLng must be between -180 and 180.');
-    if (!validators.isValidLat(p.dropLat)) errors.push('dropLat must be between -90 and 90.');
-    if (!validators.isValidLng(p.dropLng)) errors.push('dropLng must be between -180 and 180.');
+    if (!validators.isValidLat(p.pickupLat) || !validators.isValidLng(p.pickupLng)) errors.push('Invalid pickup coordinates.');
+    if (!validators.isValidLat(p.dropLat) || !validators.isValidLng(p.dropLng)) errors.push('Invalid drop coordinates.');
     return { valid: errors.length === 0, errors };
   },
 };
@@ -221,7 +280,8 @@ function clientValidationError(verdict) {
 
 export const api = {
   register: (payload) => request('POST', '/auth/register', { body: payload, auth: false }),
-  login: async (payload) => saveSession(await request('POST', '/auth/login', { body: payload, auth: false })),
+  login: async (payload) =>
+    saveSession(await request('POST', '/auth/login', { body: payload, auth: false }), payload.email),
 
   publishTrip(payload) {
     const verdict = validators.validateTripPayload(payload);
@@ -230,12 +290,20 @@ export const api = {
   },
   searchTrips: (payload) => request('POST', '/trips/search', { body: payload }),
   getDriverTrips: (driverId) => request('GET', `/trips/driver/${encodeURIComponent(driverId)}`, { role: 'DRIVER' }),
+  updateTrip: (tripId, payload) =>
+    request('PUT', `/trips/${encodeURIComponent(tripId)}`, { body: payload, role: 'DRIVER' }),
+  updateTripStatus: (tripId, status) =>
+    request('PATCH', `/trips/${encodeURIComponent(tripId)}/status`, { body: { status }, role: 'DRIVER' }),
+  deleteTrip: (tripId) =>
+    request('DELETE', `/trips/${encodeURIComponent(tripId)}`, { role: 'DRIVER' }),
 
   createBooking(payload) {
     const verdict = validators.validateBookingPayload(payload);
     if (!verdict.valid) return Promise.reject(clientValidationError(verdict));
     return request('POST', '/bookings', { body: payload, role: 'PASSENGER' });
   },
+  getMyBookings: () => request('GET', '/bookings/me', { role: 'PASSENGER' }),
+  cancelBooking: (bookingId) => request('PATCH', `/bookings/${encodeURIComponent(bookingId)}/cancel`),
   getTripBookings: (tripId) => request('GET', `/bookings/trip/${encodeURIComponent(tripId)}`, { role: 'DRIVER' }),
   verifyBookingOtp: (bookingId, otpCode) =>
     request('POST', `/bookings/${encodeURIComponent(bookingId)}/verify-otp`, {
@@ -243,7 +311,7 @@ export const api = {
     }),
 };
 
-/* ---------------- small UI helpers ---------------- */
+/* ---------------- Small UI Helpers ---------------- */
 
 export function asArray(data, listKey) {
   if (!data) return [];
