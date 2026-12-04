@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Badge, Button, Col, Form, Row } from 'react-bootstrap';
-import { api, formatDateTime, formatMoney, pushNotification } from '../api.js';
+import { api, asArray, formatDateTime, formatMoney, pushNotification } from '../api.js';
 
 function toLocalInputValue(iso) {
   if (!iso) return '';
@@ -10,8 +10,8 @@ function toLocalInputValue(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Single driver trip card with Google Maps Navigation, Bookings, Inline Edit & Lifecycle controls. */
-export default function TripCard({ trip, onViewBookings, onTripChanged, onFocusMap }) {
+/** Single driver trip card with First-Customer Pickup Navigation, Bookings, Edit & Lifecycle controls. */
+export default function TripCard({ trip, onViewBookings, onTripChanged, onFocusMap, onStartWithCustomer }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [editForm, setEditForm] = useState({
@@ -80,10 +80,33 @@ export default function TripCard({ trip, onViewBookings, onTripChanged, onFocusM
     setBusy(true);
     try {
       await api.updateTripStatus(trip.tripId, nextStatus);
-      pushNotification(
-        `Ride ${nextStatus.replace('_', ' ')}`,
-        `${trip.originName} → ${trip.destinationName} marked ${nextStatus}.`
-      );
+
+      // When starting ride, fetch bookings & focus navigation on the FIRST booked customer's pickup
+      if (nextStatus === 'IN_PROGRESS') {
+        try {
+          const bData = await api.getTripBookings(trip.tripId);
+          const allBookings = asArray(bData, 'bookings').filter((b) => b.status !== 'CANCELLED');
+          // Oldest booking first (first customer who booked)
+          const firstCustomer = allBookings.length ? allBookings[allBookings.length - 1] : null;
+          onStartWithCustomer?.(trip, firstCustomer);
+          if (firstCustomer) {
+            pushNotification(
+              'Ride Started · Pickup Ready',
+              `Navigate to ${firstCustomer.passengerName || 'First Customer'}'s pickup location.`
+            );
+          } else {
+            pushNotification('Ride Started', `${trip.originName} → ${trip.destinationName} is now IN PROGRESS.`);
+          }
+        } catch {
+          onStartWithCustomer?.(trip, null);
+        }
+      } else {
+        pushNotification(
+          `Ride ${nextStatus.replace('_', ' ')}`,
+          `${trip.originName} → ${trip.destinationName} marked ${nextStatus}.`
+        );
+      }
+
       onTripChanged?.();
     } catch (err) {
       alert(err.userMessage || err.message);
