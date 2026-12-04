@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Col, Container, Form, Row, Spinner } from 'react-bootstrap';
-import { api, asArray, getSession } from '../api.js';
+import { api, asArray, formatMoney, getSession, pushNotification } from '../api.js';
 import { CITIES } from '../data/cities.js';
 import NavBar from '../components/NavBar.jsx';
+import RouteMap from '../components/RouteMap.jsx';
 import WaypointEditor from '../components/WaypointEditor.jsx';
 import TripCard from '../components/TripCard.jsx';
 import BookingsModal from '../components/BookingsModal.jsx';
@@ -14,7 +15,7 @@ function defaultDepartureLocal() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Driver dashboard: publish trips, manage the trip feed, verify OTPs. */
+/** Driver dashboard: Live Route Map + Stats + Full Trip CRUD & Lifecycle + OTP Verification. */
 export default function DriverPage() {
   const session = getSession();
   const [waypoints, setWaypoints] = useState([0, 1]); // Pune → Mumbai
@@ -31,8 +32,28 @@ export default function DriverPage() {
   const [trips, setTrips] = useState([]);
   const [tripsLoading, setTripsLoading] = useState(true);
   const [tripsError, setTripsError] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED'
 
   const [modalTrip, setModalTrip] = useState(null);
+
+  const mapPoints = useMemo(() => waypoints.map((idx) => CITIES[idx]), [waypoints]);
+
+  const stats = useMemo(() => {
+    const activeTrips = trips.filter((t) => t.status === 'SCHEDULED' || t.status === 'IN_PROGRESS').length;
+    const completedTrips = trips.filter((t) => t.status === 'COMPLETED').length;
+    const totalSeats = trips
+      .filter((t) => t.status === 'SCHEDULED')
+      .reduce((acc, t) => acc + (Number(t.availableSeats) || 0), 0);
+    const estValue = trips
+      .filter((t) => t.status !== 'CANCELLED')
+      .reduce((acc, t) => acc + (Number(t.baseFare) || 0) * Math.max(1, Number(t.availableSeats) || 1), 0);
+    return { totalTrips: trips.length, activeTrips, completedTrips, totalSeats, estValue };
+  }, [trips]);
+
+  const filteredTrips = useMemo(() => {
+    if (statusFilter === 'ALL') return trips;
+    return trips.filter((t) => t.status === statusFilter);
+  }, [trips, statusFilter]);
 
   const loadTrips = useCallback(() => {
     setTripsLoading(true);
@@ -83,6 +104,7 @@ export default function DriverPage() {
         type: 'success',
         message: `Trip published! Trip ID: ${trip?.tripId || 'created'}`,
       });
+      pushNotification('New Trip Published', `${chosen[0].name} → ${chosen[chosen.length - 1].name} is live!`);
       setWaypoints([0, 1]);
       setForm({ availableSeats: 3, availableBootKg: 15, baseFare: 350, departureTime: defaultDepartureLocal() });
       loadTrips();
@@ -95,15 +117,49 @@ export default function DriverPage() {
 
   return (
     <>
-      <NavBar subtitle="Driver" />
+      <NavBar
+        subtitle="Driver"
+        onSelectSavedRoute={(oIdx, dIdx) => setWaypoints([oIdx, dIdx])}
+      />
       <Container className="rm-container">
+        {/* Driver KPI & Earnings Summary */}
+        <Row className="g-3 mb-4">
+          <Col xs={6} md={3}>
+            <div className="stat-tile">
+              <div className="stat-label">Active Trips</div>
+              <div className="stat-value">{stats.activeTrips}</div>
+            </div>
+          </Col>
+          <Col xs={6} md={3}>
+            <div className="stat-tile">
+              <div className="stat-label">Completed Rides</div>
+              <div className="stat-value">{stats.completedTrips}</div>
+            </div>
+          </Col>
+          <Col xs={6} md={3}>
+            <div className="stat-tile">
+              <div className="stat-label">Open Seats</div>
+              <div className="stat-value">{stats.totalSeats}</div>
+            </div>
+          </Col>
+          <Col xs={6} md={3}>
+            <div className="stat-tile" style={{ background: '#FFFDF7', borderColor: '#FDE68A' }}>
+              <div className="stat-label">Route Capacity Value</div>
+              <div className="stat-value">{formatMoney(stats.estValue)}</div>
+            </div>
+          </Col>
+        </Row>
+
+        {/* Live Route Preview Map */}
+        <RouteMap points={mapPoints} height="250px" />
+
         <Row className="g-4">
           <Col lg={5}>
             <Card className="rm-card p-4">
               <div className="rm-section-label">Publish</div>
               <h5 className="mb-1">Publish a new trip</h5>
               <p className="text-muted small mb-3">
-                Pick cities from the dropdowns — coordinates are attached automatically.
+                Select stops below — the road route updates live on the map above.
               </p>
               {publishAlert && (
                 <Alert variant={publishAlert.type} onClose={() => setPublishAlert(null)} dismissible>
@@ -177,30 +233,57 @@ export default function DriverPage() {
 
           <Col lg={7}>
             <Card className="rm-card p-4">
-              <div className="d-flex justify-content-between align-items-center mb-3">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div>
-                  <div className="rm-section-label">Manage</div>
-                  <h5 className="mb-0">Your trips</h5>
+                  <div className="rm-section-label">Manage Trips</div>
+                  <h5 className="mb-0">Your published trips ({filteredTrips.length})</h5>
                 </div>
-                <Button variant="outline-secondary" size="sm" onClick={loadTrips}>↻ Refresh</Button>
+                <Button variant="outline-dark" size="sm" onClick={loadTrips}>↻ Refresh</Button>
               </div>
+
+              {/* Status Filter Pills */}
+              <div className="d-flex flex-wrap gap-2 mb-3">
+                {[
+                  { key: 'ALL', label: 'All' },
+                  { key: 'SCHEDULED', label: 'Scheduled' },
+                  { key: 'IN_PROGRESS', label: 'In Progress' },
+                  { key: 'COMPLETED', label: 'Completed' },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    className={`btn btn-sm rounded-pill fw-bold ${
+                      statusFilter === f.key ? 'btn-dark' : 'btn-outline-secondary'
+                    }`}
+                    onClick={() => setStatusFilter(f.key)}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
               {tripsLoading && (
                 <div className="empty-state">
                   <Spinner animation="border" size="sm" className="me-2" /> Loading your trips…
                 </div>
               )}
               {!tripsLoading && tripsError && <Alert variant="danger">{tripsError}</Alert>}
-              {!tripsLoading && !tripsError && trips.length === 0 && (
-                <div className="empty-state">No trips yet. Publish your first trip using the form.</div>
+              {!tripsLoading && !tripsError && filteredTrips.length === 0 && (
+                <div className="empty-state">No trips in this category.</div>
               )}
               {!tripsLoading &&
-                trips.map((trip) => (
-                  <TripCard key={trip.tripId} trip={trip} onViewBookings={() => setModalTrip(trip)} />
+                filteredTrips.map((trip) => (
+                  <TripCard
+                    key={trip.tripId}
+                    trip={trip}
+                    onViewBookings={() => setModalTrip(trip)}
+                    onTripChanged={loadTrips}
+                  />
                 ))}
             </Card>
           </Col>
         </Row>
-        <p className="footer-note">RouteMate · stateless JWT auth · Spring Boot backend on http://localhost:8081</p>
+        <p className="footer-note">RouteMate · Live Corridor Maps &amp; OTP Verified Carpooling</p>
       </Container>
 
       <BookingsModal show={!!modalTrip} onHide={() => setModalTrip(null)} trip={modalTrip} />
