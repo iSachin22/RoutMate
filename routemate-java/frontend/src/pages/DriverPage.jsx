@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Col, Container, Form, Row, Spinner } from 'react-bootstrap';
+import { Alert, Badge, Button, Card, Col, Container, Form, Row, Spinner } from 'react-bootstrap';
 import { api, asArray, formatMoney, getSession, pushNotification } from '../api.js';
 import { CITIES } from '../data/cities.js';
 import NavBar from '../components/NavBar.jsx';
@@ -8,6 +8,22 @@ import WaypointEditor from '../components/WaypointEditor.jsx';
 import TripCard from '../components/TripCard.jsx';
 import BookingsModal from '../components/BookingsModal.jsx';
 
+const VEHICLE_KEY = 'rm_driverVehicle';
+
+function loadVehicle() {
+  try {
+    return (
+      JSON.parse(localStorage.getItem(VEHICLE_KEY) || 'null') || {
+        model: 'Maruti Swift Dzire',
+        plate: 'MH-12-RM-2026',
+        ac: true,
+      }
+    );
+  } catch {
+    return { model: 'Maruti Swift Dzire', plate: 'MH-12-RM-2026', ac: true };
+  }
+}
+
 function defaultDepartureLocal() {
   const d = new Date(Date.now() + 2 * 3600 * 1000);
   d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
@@ -15,7 +31,7 @@ function defaultDepartureLocal() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Driver dashboard: Live Route Map + Stats + Full Trip CRUD & Lifecycle + OTP Verification. */
+/** Driver dashboard: Live Route Map + Stats + Vehicle KYC + Full Trip CRUD & Lifecycle. */
 export default function DriverPage() {
   const session = getSession();
   const [waypoints, setWaypoints] = useState([0, 1]); // Pune → Mumbai
@@ -29,10 +45,14 @@ export default function DriverPage() {
   const [publishAlert, setPublishAlert] = useState(null);
   const [publishing, setPublishing] = useState(false);
 
+  // Vehicle & KYC Profile
+  const [vehicle, setVehicle] = useState(loadVehicle);
+  const [editingVehicle, setEditingVehicle] = useState(false);
+
   const [trips, setTrips] = useState([]);
   const [tripsLoading, setTripsLoading] = useState(true);
   const [tripsError, setTripsError] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED'
+  const [statusFilter, setStatusFilter] = useState('ALL');
 
   const [modalTrip, setModalTrip] = useState(null);
 
@@ -67,6 +87,13 @@ export default function DriverPage() {
   useEffect(() => {
     loadTrips();
   }, [loadTrips]);
+
+  const saveVehicle = (e) => {
+    e.preventDefault();
+    localStorage.setItem(VEHICLE_KEY, JSON.stringify(vehicle));
+    setEditingVehicle(false);
+    pushNotification('Vehicle Updated', `${vehicle.model} (${vehicle.plate}) saved.`);
+  };
 
   const publish = async (e) => {
     e.preventDefault();
@@ -122,6 +149,67 @@ export default function DriverPage() {
         onSelectSavedRoute={(oIdx, dIdx) => setWaypoints([oIdx, dIdx])}
       />
       <Container className="rm-container">
+        {/* Vehicle & KYC Verification Banner */}
+        <Card className="rm-card p-3 mb-3">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div className="d-flex flex-wrap align-items-center gap-2">
+              <span className="rm-brand-badge" style={{ width: 32, height: 32 }}>🚗</span>
+              <div>
+                <span className="fw-bold text-dark">{vehicle.model}</span>{' '}
+                <Badge bg="dark" className="ms-1 font-monospace">{vehicle.plate}</Badge>{' '}
+                <Badge bg="warning" text="dark" className="ms-1">
+                  {vehicle.ac ? '❄️ AC' : 'Non-AC'}
+                </Badge>{' '}
+                <Badge bg="success" className="ms-1">✓ KYC Verified</Badge>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="outline-dark"
+              onClick={() => setEditingVehicle((v) => !v)}
+              style={{ borderRadius: '10px', fontWeight: 700 }}
+            >
+              {editingVehicle ? 'Close' : '✏️ Edit Vehicle'}
+            </Button>
+          </div>
+
+          {editingVehicle && (
+            <Form onSubmit={saveVehicle} className="mt-3 pt-3 border-top">
+              <Row className="g-2 align-items-end">
+                <Col sm={5}>
+                  <Form.Label className="small mb-1">Car Model</Form.Label>
+                  <Form.Control
+                    size="sm"
+                    value={vehicle.model}
+                    onChange={(e) => setVehicle({ ...vehicle, model: e.target.value })}
+                  />
+                </Col>
+                <Col sm={4}>
+                  <Form.Label className="small mb-1">Registration Plate</Form.Label>
+                  <Form.Control
+                    size="sm"
+                    value={vehicle.plate}
+                    onChange={(e) => setVehicle({ ...vehicle, plate: e.target.value.toUpperCase() })}
+                  />
+                </Col>
+                <Col sm={3} className="d-flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={vehicle.ac ? 'dark' : 'outline-secondary'}
+                    onClick={() => setVehicle({ ...vehicle, ac: !vehicle.ac })}
+                  >
+                    {vehicle.ac ? '❄️ AC' : 'Non-AC'}
+                  </Button>
+                  <Button type="submit" size="sm" className="btn-gold flex-grow-1">
+                    Save
+                  </Button>
+                </Col>
+              </Row>
+            </Form>
+          )}
+        </Card>
+
         {/* Driver KPI & Earnings Summary */}
         <Row className="g-3 mb-4">
           <Col xs={6} md={3}>
@@ -241,7 +329,6 @@ export default function DriverPage() {
                 <Button variant="outline-dark" size="sm" onClick={loadTrips}>↻ Refresh</Button>
               </div>
 
-              {/* Status Filter Pills */}
               <div className="d-flex flex-wrap gap-2 mb-3">
                 {[
                   { key: 'ALL', label: 'All' },
