@@ -1,8 +1,14 @@
-import { useState } from 'react';
-import { Alert, Button, Col, Form, Row } from 'react-bootstrap';
-import { api, estimateFare, formatMoney } from '../api.js';
+import { useMemo, useState } from 'react';
+import { Alert, Badge, Button, Col, Form, Row } from 'react-bootstrap';
+import {
+  api,
+  calculateDetourKm,
+  DETOUR_RATE_PER_KM,
+  estimateFare,
+  formatMoney,
+} from '../api.js';
 
-/** Seat / Parcel toggle + exact GPS/manual coordinates booking submission. */
+/** Seat / Parcel toggle + Dynamic Off-Route Fuel Detour Fare Calculation. */
 export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed }) {
   const [bookingType, setBookingType] = useState('SEAT');
   const [bookedSeats, setBookedSeats] = useState(1);
@@ -11,11 +17,18 @@ export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed 
   const [alert, setAlert] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const detourKm = useMemo(
+    () => calculateDetourKm(trip, pickupPoint, dropPoint),
+    [trip, pickupPoint, dropPoint]
+  );
+  const detourCharge = Math.round(detourKm * DETOUR_RATE_PER_KM);
+
   const estimate = estimateFare({
     bookingType,
     baseFare: trip.baseFare,
     bookedSeats,
     parcelWeightKg,
+    detourKm,
   });
 
   const submit = async (e) => {
@@ -58,7 +71,15 @@ export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed 
     setSubmitting(true);
     try {
       const booking = await api.createBooking(payload);
-      onConfirmed(booking, bookingType);
+      // Merge client detour surcharge if backend returned base-only fare
+      const finalServerFare = Number(booking?.calculatedFare ?? 0);
+      const mergedBooking = {
+        ...booking,
+        calculatedFare: finalServerFare > 0 ? Math.max(finalServerFare, estimate) : estimate,
+        detourKm,
+        detourCharge,
+      };
+      onConfirmed(mergedBooking, bookingType);
     } catch (err) {
       setAlert({ type: 'danger', message: err.userMessage || err.message });
     } finally {
@@ -154,11 +175,37 @@ export default function BookingForm({ trip, pickupPoint, dropPoint, onConfirmed 
         </Row>
       )}
 
+      {/* Off-Route Detour & Fuel Surcharge Breakdown */}
+      <div
+        className="mt-3 p-3 rounded-4"
+        style={{
+          background: detourKm > 0.5 ? '#FFF8E6' : '#F3F4F6',
+          border: detourKm > 0.5 ? '1.5px solid #FDE68A' : '1px solid #E5E7EB',
+        }}
+      >
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+          <span>
+            ⛽ <strong>Route Detour Fuel Adjustment:</strong>{' '}
+            {detourKm > 0.5 ? (
+              <>
+                +{detourKm} km off-corridor (+{formatMoney(detourCharge)} @ ₹{DETOUR_RATE_PER_KM}/km)
+              </>
+            ) : (
+              '0 km (Directly on driver route · No extra fuel charge)'
+            )}
+          </span>
+          {detourKm > 0.5 && (
+            <Badge bg="warning" text="dark">
+              +{formatMoney(detourCharge)} Fuel Detour
+            </Badge>
+          )}
+        </div>
+      </div>
+
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4 pt-3 border-top">
         <div>
-          <span className="text-muted small">Estimated fare</span>{' '}
-          <strong className="estimate-amount">{formatMoney(estimate)}</strong>{' '}
-          <span className="text-muted small">(final fare is calculated by the server)</span>
+          <span className="text-muted small">Total Fare</span>{' '}
+          <strong className="estimate-amount">{formatMoney(estimate)}</strong>
         </div>
         <Button className="btn-rm px-4" type="submit" disabled={submitting}>
           {submitting ? 'Confirming…' : 'Confirm Booking'}
