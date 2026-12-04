@@ -3,7 +3,7 @@ import { Alert, Button, Card, Col, Container, Form, Row, Spinner } from 'react-b
 import { useNavigate } from 'react-router-dom';
 import { api, getSession } from '../api.js';
 
-/** Login / Signup with role selection; redirects by role after auth. */
+/** Login / Signup with warm-gold mobility hero & role selection. */
 export default function LoginPage() {
   const navigate = useNavigate();
   const [tab, setTab] = useState('login');
@@ -80,16 +80,43 @@ export default function LoginPage() {
   return (
     <div className="auth-wrap">
       <aside className="auth-hero">
-        <div className="hero-badge">🚗 Carpooling &amp; Parcel Delivery</div>
-        <h1>Share the route.<br />Split the cost.</h1>
+        <div className="auth-script-logo">RouteMate</div>
+
+        {/* Clean White Sports Sedan Vector */}
+        <svg className="auth-car-illustration" viewBox="0 0 360 150" fill="none" aria-hidden="true">
+          <ellipse cx="180" cy="132" rx="145" ry="11" fill="rgba(17,17,17,0.22)" />
+          <path
+            d="M42 96c2-14 14-24 34-28l44-26c18-10 42-14 74-14 34 0 60 8 82 24l28 16c18 4 30 14 32 28v14c0 6-5 11-11 11h-19a26 26 0 0 1-52 0H124a26 26 0 0 1-52 0H53c-6 0-11-5-11-11V96Z"
+            fill="#ffffff"
+            stroke="#111111"
+            strokeWidth="4"
+          />
+          <path
+            d="M118 44h66c26 0 46 6 64 20H96l22-20Z"
+            fill="#1f2937"
+          />
+          <circle cx="98" cy="119" r="21" fill="#111111" />
+          <circle cx="98" cy="119" r="10" fill="#e5e7eb" />
+          <circle cx="280" cy="119" r="21" fill="#111111" />
+          <circle cx="280" cy="119" r="10" fill="#e5e7eb" />
+          <path d="M318 84h16v10h-16z" fill="#f5b81c" />
+        </svg>
+
+        <h1>OnTimeRide</h1>
         <p className="lead">
-          RouteMate connects drivers with empty seats to passengers and parcels heading the
-          same way — verified with OTP, priced live.
+          The easiest and quickest way to book shared seats &amp; send parcels across cities.
         </p>
+
+        <div className="auth-dots" aria-hidden="true">
+          <span />
+          <span className="active" />
+          <span />
+        </div>
+
         <ul className="hero-list">
-          <li><span className="hero-dot">1</span><span>Publish your trip with one tap using preset city routes.</span></li>
-          <li><span className="hero-dot">2</span><span>Search corridor rides and see live fare estimates before you book.</span></li>
-          <li><span className="hero-dot">3</span><span>Settle securely with a 4-digit OTP at pickup.</span></li>
+          <li><span className="hero-dot">1</span><span>Publish your trip in one tap with preset routes.</span></li>
+          <li><span className="hero-dot">2</span><span>Live fare calculation for seats &amp; boot parcels.</span></li>
+          <li><span className="hero-dot">3</span><span>4-digit OTP pickup verification for every booking.</span></li>
         </ul>
       </aside>
 
@@ -99,20 +126,11 @@ export default function LoginPage() {
             <Col>
               <Card className="auth-card">
                 <div className="brand-chip mb-3">
-                  <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                    <rect width="32" height="32" rx="9" fill="url(#rg)" />
-                    <path d="M8 20.5c0-1 .8-1.8 1.8-1.8h12.4c1 0 1.8.8 1.8 1.8v1.2c0 .6-.4 1-1 1h-1.3a1.7 1.7 0 0 1-3.4 0h-4.6a1.7 1.7 0 0 1-3.4 0H9c-.6 0-1-.4-1-1v-1.2Z" fill="#fff" />
-                    <path d="M10 18.7l1.6-4.4a1.6 1.6 0 0 1 1.5-1.1h5.8a1.6 1.6 0 0 1 1.5 1.1l1.6 4.4H10Z" fill="#fff" opacity=".85" />
-                    <defs>
-                      <linearGradient id="rg" x1="0" y1="0" x2="32" y2="32">
-                        <stop stopColor="#3d5afe" /><stop offset="1" stopColor="#00b0ff" />
-                      </linearGradient>
-                    </defs>
-                  </svg>
+                  <span className="rm-brand-badge">RM</span>
                   RouteMate
                 </div>
-                <h2>Welcome</h2>
-                <p className="auth-sub">Sign in to your account or create a new one in seconds.</p>
+                <h2>Get Started</h2>
+                <p className="auth-sub">Sign in to your account or register as a Passenger / Driver.</p>
 
                 {alert && <Alert variant={alert.type} onClose={() => setAlert(null)} dismissible>{alert.message}</Alert>}
 
@@ -150,7 +168,7 @@ export default function LoginPage() {
                       <Form.Control.Feedback type="invalid">{errors.loginPassword}</Form.Control.Feedback>
                     </Form.Group>
                     <Button className="btn-rm w-100" type="submit" disabled={busy}>
-                      {busy ? <Spinner animation="border" size="sm" /> : 'Sign In'}
+                      {busy ? <Spinner animation="border" size="sm" /> : 'Get Started · Sign In'}
                     </Button>
                   </Form>
                 ) : (
@@ -158,7 +176,7 @@ export default function LoginPage() {
                     <Form.Group className="mb-3">
                       <Form.Label>Full name</Form.Label>
                       <Form.Control
-                        placeholder="e.g. Aisha Khan"
+                        placeholder="e.g. Sachin Rathod"
                         value={register.name}
                         isInvalid={!!errors.regName}
                         onChange={(e) => setRegister({ ...register, name: e.target.value })}
@@ -199,7 +217,7 @@ export default function LoginPage() {
                       <Form.Control.Feedback type="invalid">{errors.regConfirm}</Form.Control.Feedback>
                     </Form.Group>
                     <Form.Group className="mb-4">
-                      <Form.Label className="d-block">I am registering as a…</Form.Label>
+                      <Form.Label className="d-block">Choose your role</Form.Label>
                       {['PASSENGER', 'DRIVER'].map((r) => (
                         <label
                           key={r}
