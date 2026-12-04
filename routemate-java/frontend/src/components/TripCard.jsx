@@ -1,42 +1,257 @@
-import { Badge, Button, Card } from 'react-bootstrap';
-import { formatDateTime, formatMoney } from '../api.js';
+import { useState } from 'react';
+import { Badge, Button, Col, Form, Row } from 'react-bootstrap';
+import { api, formatDateTime, formatMoney, pushNotification } from '../api.js';
 
-/** One trip in the driver's trip feed. */
-export default function TripCard({ trip, onViewBookings }) {
+function toLocalInputValue(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Single driver trip card with Bookings, Inline Edit, Lifecycle Status & Delete/Cancel controls. */
+export default function TripCard({ trip, onViewBookings, onTripChanged }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [editForm, setEditForm] = useState({
+    availableSeats: trip.availableSeats ?? 0,
+    availableBootKg: trip.availableBootKg ?? 0,
+    baseFare: trip.baseFare ?? 350,
+    departureTime: toLocalInputValue(trip.departureTime),
+  });
+
+  const status = trip.status || 'SCHEDULED';
+  const isScheduled = status === 'SCHEDULED';
+  const isInProgress = status === 'IN_PROGRESS';
+  const isFinished = status === 'COMPLETED' || status === 'CANCELLED';
+
+  const statusBadgeStyle = () => {
+    if (status === 'IN_PROGRESS') return { bg: 'primary', text: 'light' };
+    if (status === 'COMPLETED') return { bg: 'success', text: 'light' };
+    if (status === 'CANCELLED') return { bg: 'secondary', text: 'light' };
+    return { bg: 'warning', text: 'dark' };
+  };
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.updateTrip(trip.tripId, {
+        availableSeats: Number(editForm.availableSeats),
+        availableBootKg: Number(editForm.availableBootKg),
+        baseFare: Number(editForm.baseFare),
+        departureTime: editForm.departureTime ? new Date(editForm.departureTime).toISOString() : null,
+      });
+      pushNotification('Trip Updated', `${trip.originName} → ${trip.destinationName} updated.`);
+      setEditing(false);
+      onTripChanged?.();
+    } catch (err) {
+      alert(err.userMessage || err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStatusChange = async (nextStatus) => {
+    setBusy(true);
+    try {
+      await api.updateTripStatus(trip.tripId, nextStatus);
+      pushNotification(
+        `Ride ${nextStatus.replace('_', ' ')}`,
+        `${trip.originName} → ${trip.destinationName} marked ${nextStatus}.`
+      );
+      onTripChanged?.();
+    } catch (err) {
+      alert(err.userMessage || err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    const ok = window.confirm(
+      `Delete/Cancel trip "${trip.originName} → ${trip.destinationName}"?\nAny active bookings will be cancelled automatically.`
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await api.deleteTrip(trip.tripId);
+      pushNotification('Trip Cancelled/Deleted', `${trip.originName} → ${trip.destinationName} removed.`);
+      onTripChanged?.();
+    } catch (err) {
+      alert(err.userMessage || err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const badgeProps = statusBadgeStyle();
+
   return (
-    <Card className="trip-card mb-3">
-      <Card.Body>
-        <div className="d-flex flex-wrap justify-content-between align-items-start gap-2">
-          <div>
-            <h6 className="mb-1 fw-bold">
-              {trip.originName} <span className="route-arrow">&#10230;</span> {trip.destinationName}
-            </h6>
-            <div className="text-muted small mb-1">Departure: {formatDateTime(trip.departureTime)}</div>
-            <div className="small">
-              <span className="badge-soft me-2">
-                Seats left: <strong>{trip.availableSeats}</strong>
-              </span>
-              <span className="badge-soft me-2">
-                Boot: <strong>{trip.availableBootKg} kg</strong>
-              </span>
-              <span className="badge-soft">
-                Base fare: <strong>{formatMoney(trip.baseFare)}</strong>
-              </span>
-            </div>
-          </div>
-          <div className="text-end">
-            <Badge bg="info" className="status-pill">
-              {trip.status || 'SCHEDULED'}
+    <div className="trip-card p-3 mb-3">
+      <div className="d-flex flex-wrap justify-content-between align-items-start gap-3">
+        <div>
+          <div className="fw-bold fs-6 d-flex align-items-center flex-wrap gap-2">
+            <span>
+              {trip.originName} <span className="route-arrow">⟶</span> {trip.destinationName}
+            </span>
+            <Badge
+              bg={badgeProps.bg}
+              text={badgeProps.text}
+              style={{ borderRadius: '999px', fontSize: '0.72rem' }}
+            >
+              {status}
             </Badge>
-            {trip.tripId && (
-              <div className="small text-muted mt-1">ID: {String(trip.tripId).slice(0, 8)}…</div>
-            )}
-            <Button variant="outline-primary" size="sm" className="mt-2" onClick={onViewBookings}>
-              View Bookings &amp; Verify OTP
-            </Button>
+          </div>
+          <div className="small text-muted mt-1">
+            Departure: <strong>{formatDateTime(trip.departureTime)}</strong> · ID:{' '}
+            <code className="text-muted">{(trip.tripId || '').slice(0, 8)}…</code>
+          </div>
+          <div className="mt-2 d-flex flex-wrap gap-2">
+            <span className="badge-soft">
+              💺 Seats left: <strong>{trip.availableSeats}</strong>
+            </span>
+            <span className="badge-soft">
+              🧳 Boot: <strong>{trip.availableBootKg} kg</strong>
+            </span>
+            <span className="badge-soft" style={{ background: '#FFF8E6', borderColor: '#FDE68A' }}>
+              Base fare: <strong>{formatMoney(trip.baseFare)}</strong>
+            </span>
           </div>
         </div>
-      </Card.Body>
-    </Card>
+
+        {/* Driver Action Toolbar */}
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <Button
+            className="btn-gold"
+            size="sm"
+            onClick={onViewBookings}
+            disabled={busy}
+          >
+            🎟️ Bookings &amp; OTP
+          </Button>
+
+          {!isFinished && (
+            <Button
+              variant="outline-dark"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setEditForm({
+                  availableSeats: trip.availableSeats ?? 0,
+                  availableBootKg: trip.availableBootKg ?? 0,
+                  baseFare: trip.baseFare ?? 350,
+                  departureTime: toLocalInputValue(trip.departureTime),
+                });
+                setEditing((v) => !v);
+              }}
+              style={{ borderRadius: '10px', fontWeight: 700 }}
+            >
+              {editing ? 'Close Edit' : '✏️ Edit'}
+            </Button>
+          )}
+
+          {isScheduled && (
+            <Button
+              variant="dark"
+              size="sm"
+              disabled={busy}
+              onClick={() => handleStatusChange('IN_PROGRESS')}
+              style={{ borderRadius: '10px', fontWeight: 700 }}
+            >
+              ▶️ Start Ride
+            </Button>
+          )}
+
+          {isInProgress && (
+            <Button
+              variant="success"
+              size="sm"
+              disabled={busy}
+              onClick={() => handleStatusChange('COMPLETED')}
+              style={{ borderRadius: '10px', fontWeight: 700 }}
+            >
+              ✅ Complete Ride
+            </Button>
+          )}
+
+          <Button
+            variant="outline-danger"
+            size="sm"
+            disabled={busy}
+            onClick={handleDelete}
+            title="Delete or Cancel Trip"
+            style={{ borderRadius: '10px', fontWeight: 700 }}
+          >
+            🗑️
+          </Button>
+        </div>
+      </div>
+
+      {/* Inline Edit Panel */}
+      {editing && (
+        <Form
+          onSubmit={handleSaveEdit}
+          className="mt-3 pt-3 border-top"
+          style={{ background: '#FFFDF7', borderRadius: '12px', padding: '0.85rem' }}
+        >
+          <div className="small fw-bold text-uppercase mb-2" style={{ color: '#855800' }}>
+            Update Trip Capacity &amp; Schedule
+          </div>
+          <Row className="g-2 align-items-end">
+            <Col xs={6} sm={3}>
+              <Form.Label className="small mb-1">Seats</Form.Label>
+              <Form.Control
+                type="number"
+                size="sm"
+                min={0}
+                max={8}
+                value={editForm.availableSeats}
+                onChange={(e) => setEditForm({ ...editForm, availableSeats: e.target.value })}
+              />
+            </Col>
+            <Col xs={6} sm={3}>
+              <Form.Label className="small mb-1">Boot (kg)</Form.Label>
+              <Form.Control
+                type="number"
+                size="sm"
+                min={0}
+                max={500}
+                value={editForm.availableBootKg}
+                onChange={(e) => setEditForm({ ...editForm, availableBootKg: e.target.value })}
+              />
+            </Col>
+            <Col xs={6} sm={2}>
+              <Form.Label className="small mb-1">Fare (₹)</Form.Label>
+              <Form.Control
+                type="number"
+                size="sm"
+                min={1}
+                value={editForm.baseFare}
+                onChange={(e) => setEditForm({ ...editForm, baseFare: e.target.value })}
+              />
+            </Col>
+            <Col xs={6} sm={4}>
+              <Form.Label className="small mb-1">Departure</Form.Label>
+              <Form.Control
+                type="datetime-local"
+                size="sm"
+                value={editForm.departureTime}
+                onChange={(e) => setEditForm({ ...editForm, departureTime: e.target.value })}
+              />
+            </Col>
+          </Row>
+          <div className="d-flex justify-content-end gap-2 mt-2">
+            <Button size="sm" variant="outline-secondary" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" className="btn-rm py-1 px-3" type="submit" disabled={busy}>
+              {busy ? 'Saving…' : 'Save Changes'}
+            </Button>
+          </div>
+        </Form>
+      )}
+    </div>
   );
 }
