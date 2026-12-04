@@ -1,5 +1,6 @@
 package com.routemate.controller;
 
+import com.routemate.dto.MessageResponse;
 import com.routemate.dto.TripRequest;
 import com.routemate.dto.TripResponse;
 import com.routemate.dto.TripSearchRequest;
@@ -7,18 +8,22 @@ import com.routemate.service.TripService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
-/** Trip endpoints: publish (driver), driver feed, corridor search. */
+/** Trip endpoints: publish, edit, lifecycle status, delete, driver feed, corridor search. */
 @RestController
 @RequestMapping("/api/v1/trips")
 public class TripController extends CurrentUserController {
@@ -29,6 +34,20 @@ public class TripController extends CurrentUserController {
         this.tripService = tripService;
     }
 
+    public record TripsListResponse(List<TripResponse> trips) {
+    }
+
+    public record TripUpdatePayload(
+            Integer availableSeats,
+            Double availableBootKg,
+            BigDecimal baseFare,
+            Instant departureTime
+    ) {
+    }
+
+    public record TripStatusPayload(String status) {
+    }
+
     /** POST /api/v1/trips — publish a trip (DRIVER only). */
     @PostMapping
     @PreAuthorize("hasRole('DRIVER')")
@@ -37,18 +56,58 @@ public class TripController extends CurrentUserController {
         return ResponseEntity.ok(tripService.publishTrip(request, currentUserId(authentication)));
     }
 
+    /** PUT /api/v1/trips/{tripId} — update seats, boot capacity, fare, or departure time. */
+    @PutMapping("/{tripId}")
+    @PreAuthorize("hasRole('DRIVER')")
+    public ResponseEntity<TripResponse> updateTrip(@PathVariable UUID tripId,
+                                                   @RequestBody TripUpdatePayload payload,
+                                                   Authentication authentication) {
+        TripResponse updated = tripService.updateTrip(
+                tripId,
+                payload.availableSeats(),
+                payload.availableBootKg(),
+                payload.baseFare(),
+                payload.departureTime(),
+                currentUserId(authentication)
+        );
+        return ResponseEntity.ok(updated);
+    }
+
+    /** PATCH /api/v1/trips/{tripId}/status — Start, Complete, or Cancel a ride. */
+    @PatchMapping("/{tripId}/status")
+    @PreAuthorize("hasRole('DRIVER')")
+    public ResponseEntity<TripResponse> updateStatus(@PathVariable UUID tripId,
+                                                     @RequestBody TripStatusPayload payload,
+                                                     Authentication authentication) {
+        TripResponse updated = tripService.updateTripStatus(
+                tripId,
+                payload.status(),
+                currentUserId(authentication)
+        );
+        return ResponseEntity.ok(updated);
+    }
+
+    /** DELETE /api/v1/trips/{tripId} — Delete empty trip or cancel trip with bookings. */
+    @DeleteMapping("/{tripId}")
+    @PreAuthorize("hasRole('DRIVER')")
+    public ResponseEntity<MessageResponse> deleteTrip(@PathVariable UUID tripId,
+                                                      Authentication authentication) {
+        tripService.deleteOrCancelTrip(tripId, currentUserId(authentication));
+        return ResponseEntity.ok(new MessageResponse("Trip removed/cancelled."));
+    }
+
     /** POST /api/v1/trips/search — corridor search (any authenticated user). */
     @PostMapping("/search")
-    public ResponseEntity<Map<String, List<TripResponse>>> search(@RequestBody TripSearchRequest request) {
-        return ResponseEntity.ok(Map.of("trips", tripService.search(request)));
+    public ResponseEntity<TripsListResponse> search(@RequestBody TripSearchRequest request) {
+        return ResponseEntity.ok(new TripsListResponse(tripService.search(request)));
     }
 
     /** GET /api/v1/trips/driver/{driverId} — the driver's trips (DRIVER, own feed only). */
     @GetMapping("/driver/{driverId}")
     @PreAuthorize("hasRole('DRIVER')")
-    public ResponseEntity<Map<String, List<TripResponse>>> driverTrips(@PathVariable UUID driverId,
-                                                                       Authentication authentication) {
-        return ResponseEntity.ok(Map.of("trips",
+    public ResponseEntity<TripsListResponse> driverTrips(@PathVariable UUID driverId,
+                                                         Authentication authentication) {
+        return ResponseEntity.ok(new TripsListResponse(
                 tripService.getDriverTrips(driverId, currentUserId(authentication))));
     }
 }
