@@ -10,8 +10,8 @@ function toLocalInputValue(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Single driver trip card with Bookings, Inline Edit, Lifecycle Status & Delete/Cancel controls. */
-export default function TripCard({ trip, onViewBookings, onTripChanged }) {
+/** Single driver trip card with Google Maps Navigation, Bookings, Inline Edit & Lifecycle controls. */
+export default function TripCard({ trip, onViewBookings, onTripChanged, onFocusMap }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [editForm, setEditForm] = useState({
@@ -31,6 +31,29 @@ export default function TripCard({ trip, onViewBookings, onTripChanged }) {
     if (status === 'COMPLETED') return { bg: 'success', text: 'light' };
     if (status === 'CANCELLED') return { bg: 'secondary', text: 'light' };
     return { bg: 'warning', text: 'dark' };
+  };
+
+  const openGoogleMapsForTrip = () => {
+    const wps = trip.routeWaypoints || [];
+    if (wps.length >= 2) {
+      const origin = `${wps[0].lat},${wps[0].lng}`;
+      const destination = `${wps[wps.length - 1].lat},${wps[wps.length - 1].lng}`;
+      const mid = wps.slice(1, -1);
+      const wpParam = mid.length
+        ? `&waypoints=${encodeURIComponent(mid.map((w) => `${w.lat},${w.lng}`).join('|'))}`
+        : '';
+      window.open(
+        `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}${wpParam}&travelmode=driving`,
+        '_blank',
+        'noopener,noreferrer'
+      );
+    } else {
+      window.open(
+        `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(trip.originName)}&destination=${encodeURIComponent(trip.destinationName)}&travelmode=driving`,
+        '_blank',
+        'noopener,noreferrer'
+      );
+    }
   };
 
   const handleSaveEdit = async (e) => {
@@ -132,6 +155,28 @@ export default function TripCard({ trip, onViewBookings, onTripChanged }) {
             🎟️ Bookings &amp; OTP
           </Button>
 
+          <Button
+            variant="outline-dark"
+            size="sm"
+            onClick={openGoogleMapsForTrip}
+            title="Open Turn-by-Turn Navigation in Google Maps"
+            style={{ borderRadius: '10px', fontWeight: 700 }}
+          >
+            🧭 Google Maps
+          </Button>
+
+          {onFocusMap && (
+            <Button
+              variant="outline-secondary"
+              size="sm"
+              onClick={() => onFocusMap(trip)}
+              title="Preview this route on dashboard map"
+              style={{ borderRadius: '10px', fontWeight: 700 }}
+            >
+              🗺️ Map
+            </Button>
+          )}
+
           {!isFinished && (
             <Button
               variant="outline-dark"
@@ -148,7 +193,7 @@ export default function TripCard({ trip, onViewBookings, onTripChanged }) {
               }}
               style={{ borderRadius: '10px', fontWeight: 700 }}
             >
-              {editing ? 'Close Edit' : '✏️ Edit'}
+              {editing ? 'Close' : '✏️ Edit'}
             </Button>
           )}
 
@@ -172,7 +217,7 @@ export default function TripCard({ trip, onViewBookings, onTripChanged }) {
               onClick={() => handleStatusChange('COMPLETED')}
               style={{ borderRadius: '10px', fontWeight: 700 }}
             >
-              ✅ Complete Ride
+              ✅ Complete
             </Button>
           )}
 
