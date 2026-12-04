@@ -1,5 +1,5 @@
 /* =============================================================
- * RouteMate frontend · api.js (Multi-tab session + Saved Routes + Detour Pricing)
+ * RouteMate frontend · api.js (Segment KM Fare + Detour Pricing + Proximity Sort)
  * ============================================================= */
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1';
@@ -15,7 +15,7 @@ export const STORAGE_KEYS = {
 };
 
 export const PARCEL_RATE_PER_KG = 15;
-export const DETOUR_RATE_PER_KM = 8; // ₹8/km extra fuel compensation when driver goes off-route
+export const DETOUR_RATE_PER_KM = 8; // ₹8/km extra fuel when driver goes off-route
 
 export class ApiError extends Error {
   constructor(message, { kind = 'UNKNOWN', status = 0, userMessage = message, errors = [] } = {}) {
@@ -312,9 +312,9 @@ export const api = {
     }),
 };
 
-/* ---------------- Dynamic Detour Distance & Fare Helpers ---------------- */
+/* ---------------- Spatial Distance, Segment KM Pricing & Proximity Ranking ---------------- */
 
-function haversineDistanceKm(lat1, lng1, lat2, lng2) {
+export function haversineDistanceKm(lat1, lng1, lat2, lng2) {
   if (![lat1, lng1, lat2, lng2].every((v) => typeof v === 'number' && Number.isFinite(v))) return 0;
   const R = 6371;
   const toRad = (deg) => (deg * Math.PI) / 180;
@@ -327,28 +327,78 @@ function haversineDistanceKm(lat1, lng1, lat2, lng2) {
 }
 
 /**
- * Computes extra detour kilometers driver must travel off their planned route
- * to pick up & drop the passenger: max(0, D_with_passenger - D_base).
+ * Shortest distance (km) from passenger's pickup point to driver's route waypoints/origin.
+ * Used to rank nearby drivers at the top of passenger search results.
  */
-export function calculateDetourKm(trip, pickupPoint, dropPoint) {
+export function distanceFromPointToTripKm(trip, point) {
+  if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lng)) return Infinity;
   const wps = trip?.routeWaypoints;
-  if (!Array.isArray(wps) || wps.length < 2 || !pickupPoint || !dropPoint) return 0;
+  if (!Array.isArray(wps) || wps.length === 0) return Infinity;
+  let minKm = Infinity;
+  for (let i = 0; i < wps.length; i += 1) {
+    const d = haversineDistanceKm(point.lat, point.lng, wps[i].lat, wps[i].lng);
+    if (d < minKm) minKm = d;
+  }
+  return Math.round(minKm * 10) / 10;
+}
 
-  let baseKm = 0;
-  for (let i = 1; i < wps.length; i += 1) {
-    baseKm += haversineDistanceKm(wps[i - 1].lat, wps[i - 1].lng, wps[i].lat, wps[i].lng);
+/**
+ * Calculates:
+ * - fullTripKm: Total route km (e.g., Ahilyanagar -> Mumbai)
+ * - passengerTripKm: Passenger segment km (e.g., Pune -> Mumbai)
+ * - segmentBaseFare: Proportional fare based on passenger's travelled km ratio
+ * - detourKm & detourCharge: Extra fuel cost if driver goes off-corridor
+ */
+export function calculateSegmentAndDetourPricing(trip, pickupPoint, dropPoint) {
+  const fullBase = Number(trip?.baseFare) || 0;
+  const wps = trip?.routeWaypoints;
+  if (!Array.isArray(wps) || wps.length < 2 || !pickupPoint || !dropPoint) {
+    return {
+      fullTripKm: 0,
+      passengerTripKm: 0,
+      segmentRatio: 1,
+      segmentBaseFare: fullBase,
+      detourKm: 0,
+      detourCharge: 0,
+    };
   }
 
+  let fullTripKm = 0;
+  for (let i = 1; i < wps.length; i += 1) {
+    fullTripKm += haversineDistanceKm(wps[i - 1].lat, wps[i - 1].lng, wps[i].lat, wps[i].lng);
+  }
+  fullTripKm = Math.max(1, fullTripKm);
+
+  // Passenger segment distance (Pickup -> Drop)
+  const passengerTripKm = Math.max(
+    1,
+    haversineDistanceKm(pickupPoint.lat, pickupPoint.lng, dropPoint.lat, dropPoint.lng)
+  );
+
+  // Proportional ratio clamped between 0.25 and 1.0 (so short hops pay fairly by km)
+  const rawRatio = passengerTripKm / fullTripKm;
+  const segmentRatio = Math.min(1, Math.max(0.25, rawRatio));
+  const segmentBaseFare = Math.max(50, Math.round(fullBase * segmentRatio));
+
+  // Extra off-corridor detour distance
   const origin = wps[0];
   const dest = wps[wps.length - 1];
   const withPassengerKm =
     haversineDistanceKm(origin.lat, origin.lng, pickupPoint.lat, pickupPoint.lng) +
-    haversineDistanceKm(pickupPoint.lat, pickupPoint.lng, dropPoint.lat, dropPoint.lng) +
+    passengerTripKm +
     haversineDistanceKm(dropPoint.lat, dropPoint.lng, dest.lat, dest.lng);
 
-  // Apply 1.2x road-winding factor so straight-line detour reflects real road km
-  const extraKm = Math.max(0, (withPassengerKm - baseKm) * 1.2);
-  return Math.round(extraKm * 10) / 10;
+  const detourKm = Math.round(Math.max(0, (withPassengerKm - fullTripKm) * 1.15) * 10) / 10;
+  const detourCharge = Math.round(detourKm * DETOUR_RATE_PER_KM);
+
+  return {
+    fullTripKm: Math.round(fullTripKm),
+    passengerTripKm: Math.round(passengerTripKm),
+    segmentRatio,
+    segmentBaseFare,
+    detourKm,
+    detourCharge,
+  };
 }
 
 export function asArray(data, listKey) {
@@ -369,11 +419,11 @@ export function formatMoney(amount) {
   return `₹${Number(amount).toLocaleString('en-IN')}`;
 }
 
-export function estimateFare({ bookingType, baseFare, bookedSeats, parcelWeightKg, detourKm = 0 }) {
+export function estimateFare({ bookingType, baseFare, bookedSeats, parcelWeightKg, detourCharge = 0 }) {
   const base = Number(baseFare) || 0;
-  const detourCharge = Math.round((Number(detourKm) || 0) * DETOUR_RATE_PER_KM);
+  const extra = Number(detourCharge) || 0;
   if (bookingType === 'PARCEL') {
-    return base + (Number(parcelWeightKg) || 0) * PARCEL_RATE_PER_KG + detourCharge;
+    return base + (Number(parcelWeightKg) || 0) * PARCEL_RATE_PER_KG + extra;
   }
-  return base * (Number(bookedSeats) || 1) + detourCharge;
+  return base * (Number(bookedSeats) || 1) + extra;
 }
