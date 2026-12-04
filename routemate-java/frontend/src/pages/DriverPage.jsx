@@ -31,10 +31,11 @@ function defaultDepartureLocal() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Driver dashboard: Live Route Map + Stats + Vehicle KYC + Full Trip CRUD & Lifecycle. */
+/** Driver dashboard: Live GPS & Google Maps Directions + Stats + Vehicle KYC + Trip CRUD. */
 export default function DriverPage() {
   const session = getSession();
   const [waypoints, setWaypoints] = useState([0, 1]); // Pune → Mumbai
+  const [focusedTrip, setFocusedTrip] = useState(null);
   const [form, setForm] = useState({
     availableSeats: 3,
     availableBootKg: 15,
@@ -45,7 +46,6 @@ export default function DriverPage() {
   const [publishAlert, setPublishAlert] = useState(null);
   const [publishing, setPublishing] = useState(false);
 
-  // Vehicle & KYC Profile
   const [vehicle, setVehicle] = useState(loadVehicle);
   const [editingVehicle, setEditingVehicle] = useState(false);
 
@@ -56,7 +56,21 @@ export default function DriverPage() {
 
   const [modalTrip, setModalTrip] = useState(null);
 
-  const mapPoints = useMemo(() => waypoints.map((idx) => CITIES[idx]), [waypoints]);
+  const mapPoints = useMemo(() => {
+    if (focusedTrip?.routeWaypoints?.length >= 2) {
+      return focusedTrip.routeWaypoints.map((w, i) => ({
+        name:
+          i === 0
+            ? focusedTrip.originName
+            : i === focusedTrip.routeWaypoints.length - 1
+            ? focusedTrip.destinationName
+            : `Stop ${i}`,
+        lat: w.lat,
+        lng: w.lng,
+      }));
+    }
+    return waypoints.map((idx) => CITIES[idx]);
+  }, [waypoints, focusedTrip]);
 
   const stats = useMemo(() => {
     const activeTrips = trips.filter((t) => t.status === 'SCHEDULED' || t.status === 'IN_PROGRESS').length;
@@ -132,6 +146,7 @@ export default function DriverPage() {
         message: `Trip published! Trip ID: ${trip?.tripId || 'created'}`,
       });
       pushNotification('New Trip Published', `${chosen[0].name} → ${chosen[chosen.length - 1].name} is live!`);
+      setFocusedTrip(null);
       setWaypoints([0, 1]);
       setForm({ availableSeats: 3, availableBootKg: 15, baseFare: 350, departureTime: defaultDepartureLocal() });
       loadTrips();
@@ -146,7 +161,10 @@ export default function DriverPage() {
     <>
       <NavBar
         subtitle="Driver"
-        onSelectSavedRoute={(oIdx, dIdx) => setWaypoints([oIdx, dIdx])}
+        onSelectSavedRoute={(oIdx, dIdx) => {
+          setFocusedTrip(null);
+          setWaypoints([oIdx, dIdx]);
+        }}
       />
       <Container className="rm-container">
         {/* Vehicle & KYC Verification Banner */}
@@ -238,8 +256,18 @@ export default function DriverPage() {
           </Col>
         </Row>
 
-        {/* Live Route Preview Map */}
-        <RouteMap points={mapPoints} height="250px" />
+        {/* Driver Navigation Map with Live GPS + Google Maps Turn-by-Turn Launch */}
+        {focusedTrip && (
+          <div className="d-flex justify-content-between align-items-center mb-2 px-1">
+            <span className="small fw-bold">
+              🧭 Navigating Trip: {focusedTrip.originName} → {focusedTrip.destinationName}
+            </span>
+            <Button size="sm" variant="outline-dark" onClick={() => setFocusedTrip(null)}>
+              Reset to Draft Route
+            </Button>
+          </div>
+        )}
+        <RouteMap points={mapPoints} height="300px" enableDriverGps />
 
         <Row className="g-4">
           <Col lg={5}>
@@ -257,7 +285,13 @@ export default function DriverPage() {
               <Form onSubmit={publish} noValidate>
                 <Form.Group className="mb-3">
                   <Form.Label>Route waypoints</Form.Label>
-                  <WaypointEditor value={waypoints} onChange={setWaypoints} />
+                  <WaypointEditor
+                    value={waypoints}
+                    onChange={(next) => {
+                      setFocusedTrip(null);
+                      setWaypoints(next);
+                    }}
+                  />
                   {fieldErrors.waypoints && (
                     <div className="text-danger small mt-1">{fieldErrors.waypoints}</div>
                   )}
@@ -365,6 +399,10 @@ export default function DriverPage() {
                     trip={trip}
                     onViewBookings={() => setModalTrip(trip)}
                     onTripChanged={loadTrips}
+                    onFocusMap={(t) => {
+                      setFocusedTrip(t);
+                      window.scrollTo({ top: 180, behavior: 'smooth' });
+                    }}
                   />
                 ))}
             </Card>
