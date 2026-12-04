@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Badge, Button, Form, Modal, Spinner } from 'react-bootstrap';
-import { api, asArray, formatMoney, pushNotification } from '../api.js';
+import { api, asArray, formatMoney, haversineDistanceKm, pushNotification } from '../api.js';
 import ReceiptModal from './ReceiptModal.jsx';
 
-/** Driver modal showing bookings for a trip with inline 4-digit OTP verification & Payment Receipt. */
+/** Driver modal showing bookings sorted by Proximity + High Fare Priority for OTP Verification. */
 export default function BookingsModal({ show, onHide, trip }) {
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -27,6 +27,27 @@ export default function BookingsModal({ show, onHide, trip }) {
   useEffect(() => {
     if (show && trip?.tripId) load();
   }, [show, trip, load]);
+
+  // Priority Ranking for Driver: Nearby pickup + Higher Fare first (maximizes driver earnings per km)
+  const prioritizedBookings = useMemo(() => {
+    const startWp = trip?.routeWaypoints?.[0];
+    return bookings
+      .map((b) => {
+        const distKm =
+          startWp && Number.isFinite(b.pickupLat) && Number.isFinite(b.pickupLng)
+            ? Math.round(haversineDistanceKm(startWp.lat, startWp.lng, b.pickupLat, b.pickupLng) * 10) / 10
+            : 999;
+        const fare = Number(b.calculatedFare) || 0;
+        // Higher score = closer pickup + higher revenue
+        const priorityScore = fare * 2 - distKm * 3;
+        return { ...b, _pickupKm: distKm, _priorityScore: priorityScore };
+      })
+      .sort((a, b) => {
+        if (a.status === 'CANCELLED' && b.status !== 'CANCELLED') return 1;
+        if (b.status === 'CANCELLED' && a.status !== 'CANCELLED') return -1;
+        return b._priorityScore - a._priorityScore;
+      });
+  }, [bookings, trip]);
 
   const verify = async (b) => {
     const id = b.bookingId;
@@ -75,13 +96,14 @@ export default function BookingsModal({ show, onHide, trip }) {
             </div>
           )}
           {!loading && error && <Alert variant="danger">{error}</Alert>}
-          {!loading && !error && bookings.length === 0 && (
+          {!loading && !error && prioritizedBookings.length === 0 && (
             <div className="empty-state">No bookings on this trip yet.</div>
           )}
           {!loading &&
-            bookings.map((b) => {
+            prioritizedBookings.map((b, idx) => {
               const verified = Boolean(b.otpVerified || b.verified);
               const cancelled = b.status === 'CANCELLED';
+              const isTopPriority = idx === 0 && !cancelled;
               const enriched = {
                 ...b,
                 originName: b.originName || trip?.originName,
@@ -92,19 +114,31 @@ export default function BookingsModal({ show, onHide, trip }) {
               };
 
               return (
-                <div className="booking-row" key={b.bookingId}>
+                <div
+                  className="booking-row"
+                  key={b.bookingId}
+                  style={isTopPriority ? { borderColor: '#F5B81C', background: '#FFFDF7' } : undefined}
+                >
                   <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
                     <div>
-                      <div className="fw-bold">
-                        {b.passengerName || 'Passenger'}{' '}
-                        <Badge bg="secondary" className="ms-1">
+                      <div className="fw-bold d-flex align-items-center flex-wrap gap-1">
+                        <span>{b.passengerName || 'Passenger'}</span>
+                        {isTopPriority && (
+                          <Badge bg="dark" style={{ color: '#F5B81C', fontSize: '0.68rem' }}>
+                            ⭐ Top Priority Pickup
+                          </Badge>
+                        )}
+                        {b._pickupKm < 900 && (
+                          <Badge bg="light" text="dark" className="border" style={{ fontSize: '0.68rem' }}>
+                            📍 {b._pickupKm} km away
+                          </Badge>
+                        )}
+                        <Badge bg="secondary">
                           {b.bookingType === 'PARCEL'
                             ? `Parcel · ${b.parcelWeightKg} kg`
                             : `Seats · ${b.bookedSeats}`}
-                        </Badge>{' '}
-                        {cancelled && (
-                          <Badge bg="danger" className="ms-1">CANCELLED</Badge>
-                        )}
+                        </Badge>
+                        {cancelled && <Badge bg="danger">CANCELLED</Badge>}
                       </div>
                       <div className="small text-muted mt-1">
                         Booking ID: <code>{b.bookingId}</code> · Fare:{' '}
@@ -160,7 +194,6 @@ export default function BookingsModal({ show, onHide, trip }) {
         </Modal.Body>
       </Modal>
 
-      {/* Auto-opened Payment & Handover Receipt after OTP Verification */}
       <ReceiptModal
         show={!!receiptBooking}
         onHide={() => setReceiptBooking(null)}
