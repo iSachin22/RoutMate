@@ -31,11 +31,13 @@ function defaultDepartureLocal() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Driver dashboard: Live GPS & Google Maps Directions + Stats + Vehicle KYC + Trip CRUD. */
+/** Driver dashboard: Live GPS & First-Customer Pickup Navigation + Stats + Trip CRUD. */
 export default function DriverPage() {
   const session = getSession();
   const [waypoints, setWaypoints] = useState([0, 1]); // Pune → Mumbai
   const [focusedTrip, setFocusedTrip] = useState(null);
+  const [activePickupTarget, setActivePickupTarget] = useState(null); // { trip, customer }
+
   const [form, setForm] = useState({
     availableSeats: 3,
     availableBootKg: 15,
@@ -57,6 +59,18 @@ export default function DriverPage() {
   const [modalTrip, setModalTrip] = useState(null);
 
   const mapPoints = useMemo(() => {
+    // Priority 1: Active ride started -> show First Customer's exact Pickup -> Drop
+    if (activePickupTarget?.customer) {
+      const c = activePickupTarget.customer;
+      const t = activePickupTarget.trip;
+      if (Number.isFinite(c.pickupLat) && Number.isFinite(c.pickupLng) && Number.isFinite(c.dropLat) && Number.isFinite(c.dropLng)) {
+        return [
+          { name: `${c.passengerName || 'Customer'} Pickup (${c.originName || t.originName})`, lat: c.pickupLat, lng: c.pickupLng },
+          { name: `${c.passengerName || 'Customer'} Drop (${c.destinationName || t.destinationName})`, lat: c.dropLat, lng: c.dropLng },
+        ];
+      }
+    }
+    // Priority 2: Focused trip route
     if (focusedTrip?.routeWaypoints?.length >= 2) {
       return focusedTrip.routeWaypoints.map((w, i) => ({
         name:
@@ -69,8 +83,9 @@ export default function DriverPage() {
         lng: w.lng,
       }));
     }
+    // Priority 3: Draft waypoints
     return waypoints.map((idx) => CITIES[idx]);
-  }, [waypoints, focusedTrip]);
+  }, [waypoints, focusedTrip, activePickupTarget]);
 
   const stats = useMemo(() => {
     const activeTrips = trips.filter((t) => t.status === 'SCHEDULED' || t.status === 'IN_PROGRESS').length;
@@ -107,6 +122,16 @@ export default function DriverPage() {
     localStorage.setItem(VEHICLE_KEY, JSON.stringify(vehicle));
     setEditingVehicle(false);
     pushNotification('Vehicle Updated', `${vehicle.model} (${vehicle.plate}) saved.`);
+  };
+
+  const openFirstCustomerGoogleMaps = () => {
+    if (!activePickupTarget?.customer) return;
+    const c = activePickupTarget.customer;
+    const destCoords = `${c.pickupLat},${c.pickupLng}`;
+    const finalDropCoords = `${c.dropLat},${c.dropLng}`;
+    // Direct Google Maps Turn-by-Turn from Driver's Current Location -> Customer Pickup -> Customer Drop
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(finalDropCoords)}&waypoints=${encodeURIComponent(destCoords)}&travelmode=driving`;
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const publish = async (e) => {
@@ -147,6 +172,7 @@ export default function DriverPage() {
       });
       pushNotification('New Trip Published', `${chosen[0].name} → ${chosen[chosen.length - 1].name} is live!`);
       setFocusedTrip(null);
+      setActivePickupTarget(null);
       setWaypoints([0, 1]);
       setForm({ availableSeats: 3, availableBootKg: 15, baseFare: 350, departureTime: defaultDepartureLocal() });
       loadTrips();
@@ -163,10 +189,82 @@ export default function DriverPage() {
         subtitle="Driver"
         onSelectSavedRoute={(oIdx, dIdx) => {
           setFocusedTrip(null);
+          setActivePickupTarget(null);
           setWaypoints([oIdx, dIdx]);
         }}
       />
       <Container className="rm-container">
+        {/* Active Ride First-Customer Pickup Navigation Banner */}
+        {activePickupTarget && (
+          <Card
+            className="p-3 mb-3"
+            style={{
+              background: '#111111',
+              color: '#ffffff',
+              borderRadius: '20px',
+              border: '2px solid #F5B81C',
+              boxShadow: '0 16px 36px rgba(17,17,17,0.28)',
+            }}
+          >
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+              <div>
+                <div className="small fw-bold text-uppercase" style={{ color: '#F5B81C', letterSpacing: '0.08em' }}>
+                  🟢 Active Ride · First Customer Pickup Route
+                </div>
+                {activePickupTarget.customer ? (
+                  <div className="mt-1">
+                    <span className="fw-bold fs-6">
+                      Passenger: {activePickupTarget.customer.passengerName || 'Customer'}
+                    </span>{' '}
+                    <Badge bg="warning" text="dark" className="ms-1">
+                      {activePickupTarget.customer.bookingType === 'PARCEL'
+                        ? `📦 ${activePickupTarget.customer.parcelWeightKg} kg Parcel`
+                        : `💺 ${activePickupTarget.customer.bookedSeats || activePickupTarget.customer.seatsBooked} Seat(s)`}
+                    </Badge>
+                    <div className="small opacity-75 mt-1">
+                      Pickup: <strong>{activePickupTarget.customer.originName}</strong> → Drop:{' '}
+                      <strong>{activePickupTarget.customer.destinationName}</strong> · Fare:{' '}
+                      <strong>{formatMoney(activePickupTarget.customer.calculatedFare ?? activePickupTarget.customer.totalFare)}</strong>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="small mt-1">
+                    Ride started for <strong>{activePickupTarget.trip.originName} → {activePickupTarget.trip.destinationName}</strong> (no bookings yet).
+                  </div>
+                )}
+              </div>
+
+              <div className="d-flex flex-wrap gap-2">
+                {activePickupTarget.customer && (
+                  <Button
+                    className="btn-gold"
+                    size="sm"
+                    onClick={openFirstCustomerGoogleMaps}
+                  >
+                    🧭 Navigate to Customer Pickup
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline-light"
+                  onClick={() => setModalTrip(activePickupTarget.trip)}
+                  style={{ borderRadius: '12px' }}
+                >
+                  🔐 Verify OTP
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline-secondary"
+                  onClick={() => setActivePickupTarget(null)}
+                  style={{ borderRadius: '12px' }}
+                >
+                  ✕
+                </Button>
+              </div>
+            </div>
+          </Card>
+        )}
+
         {/* Vehicle & KYC Verification Banner */}
         <Card className="rm-card p-3 mb-3">
           <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -257,7 +355,7 @@ export default function DriverPage() {
         </Row>
 
         {/* Driver Navigation Map with Live GPS + Google Maps Turn-by-Turn Launch */}
-        {focusedTrip && (
+        {focusedTrip && !activePickupTarget && (
           <div className="d-flex justify-content-between align-items-center mb-2 px-1">
             <span className="small fw-bold">
               🧭 Navigating Trip: {focusedTrip.originName} → {focusedTrip.destinationName}
@@ -289,6 +387,7 @@ export default function DriverPage() {
                     value={waypoints}
                     onChange={(next) => {
                       setFocusedTrip(null);
+                      setActivePickupTarget(null);
                       setWaypoints(next);
                     }}
                   />
@@ -400,8 +499,14 @@ export default function DriverPage() {
                     onViewBookings={() => setModalTrip(trip)}
                     onTripChanged={loadTrips}
                     onFocusMap={(t) => {
+                      setActivePickupTarget(null);
                       setFocusedTrip(t);
                       window.scrollTo({ top: 180, behavior: 'smooth' });
+                    }}
+                    onStartWithCustomer={(t, firstCustomer) => {
+                      setFocusedTrip(t);
+                      setActivePickupTarget({ trip: t, customer: firstCustomer });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
                   />
                 ))}
