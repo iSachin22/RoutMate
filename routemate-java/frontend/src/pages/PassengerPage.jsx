@@ -15,8 +15,9 @@ import RideCard from '../components/RideCard.jsx';
 import BookingForm from '../components/BookingForm.jsx';
 import FareOtpCard from '../components/FareOtpCard.jsx';
 import ReceiptModal from '../components/ReceiptModal.jsx';
+import RatingModal, { getSavedRating } from '../components/RatingModal.jsx';
 
-/** Passenger dashboard: Live Map + Smart Filters + Boarding Pass + SOS + Receipts. */
+/** Passenger dashboard: Live Map + Smart Filters + Boarding Pass + SOS + Receipts + Ratings. */
 export default function PassengerPage() {
   const [activeTab, setActiveTab] = useState('search'); // 'search' | 'bookings'
 
@@ -34,15 +35,17 @@ export default function PassengerPage() {
   const [saveToast, setSaveToast] = useState('');
 
   const [selectedTrip, setSelectedTrip] = useState(null);
-  const [result, setResult] = useState(null); // { booking, bookingType }
+  const [result, setResult] = useState(null);
   const [bookingAlert, setBookingAlert] = useState(null);
 
-  // My Bookings + Receipt + SOS state
+  // My Bookings + Receipt + SOS + Rating state
   const [myBookings, setMyBookings] = useState([]);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState('');
   const [cancellingId, setCancellingId] = useState(null);
   const [receiptBooking, setReceiptBooking] = useState(null);
+  const [ratingBooking, setRatingBooking] = useState(null);
+  const [ratingVersion, setRatingVersion] = useState(0);
   const [safetyBanner, setSafetyBanner] = useState('');
 
   const mapPoints = useMemo(() => {
@@ -201,10 +204,8 @@ export default function PassengerPage() {
 
         {activeTab === 'search' ? (
           <>
-            {/* Interactive Google-Maps Style Live Route Map */}
             <RouteMap points={mapPoints} height="285px" />
 
-            {/* Search Panel */}
             <Card className="rm-card p-4 mb-4">
               <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <div>
@@ -285,7 +286,6 @@ export default function PassengerPage() {
                   </h5>
                 </div>
 
-                {/* Smart Filter Controls */}
                 <div className="d-flex flex-wrap align-items-center gap-2">
                   <Form.Control
                     type="number"
@@ -403,7 +403,7 @@ export default function PassengerPage() {
             )}
           </>
         ) : (
-          /* MY BOOKINGS, BOARDING PASS, SOS & RECEIPTS TAB */
+          /* MY BOOKINGS, BOARDING PASS, SOS, RECEIPTS & RATINGS TAB */
           <Card className="rm-card p-4 mb-4">
             <div className="d-flex justify-content-between align-items-center mb-3">
               <div>
@@ -435,11 +435,15 @@ export default function PassengerPage() {
 
             {!bookingsLoading &&
               myBookings.map((b) => {
+                const bId = b.bookingId || b.id;
                 const isConfirmed = b.status === 'CONFIRMED';
+                const isCancelled = b.status === 'CANCELLED';
+                const existingRating = ratingVersion >= 0 ? getSavedRating(bId) : null;
                 const statusBg =
-                  b.status === 'COMPLETED' ? 'success' : b.status === 'CANCELLED' ? 'secondary' : 'warning';
+                  b.status === 'COMPLETED' ? 'success' : isCancelled ? 'secondary' : 'warning';
+
                 return (
-                  <div className="booking-row" key={b.bookingId || b.id}>
+                  <div className="booking-row" key={bId}>
                     <div className="d-flex flex-wrap justify-content-between align-items-start gap-3">
                       <div>
                         <div className="fw-bold fs-6">
@@ -447,6 +451,11 @@ export default function PassengerPage() {
                           <Badge bg={statusBg} text={statusBg === 'warning' ? 'dark' : 'light'} className="ms-1">
                             {b.status}
                           </Badge>
+                          {existingRating && (
+                            <Badge bg="dark" className="ms-2" style={{ color: '#F5B81C' }}>
+                              ★ {existingRating.stars}/5 Rated
+                            </Badge>
+                          )}
                         </div>
                         <div className="small text-muted mt-1">
                           Driver: <strong>{b.driverName}</strong> ★ 4.9 · Departs: {formatDateTime(b.departureTime)}
@@ -462,7 +471,6 @@ export default function PassengerPage() {
                           </span>
                         </div>
 
-                        {/* Quick Status Messages for Active Rides */}
                         {isConfirmed && (
                           <div className="mt-2 d-flex flex-wrap align-items-center gap-1">
                             <span className="small text-muted me-1">Quick ping:</span>
@@ -515,6 +523,17 @@ export default function PassengerPage() {
                           🧾 Receipt
                         </Button>
 
+                        {!isCancelled && !existingRating && (
+                          <Button
+                            size="sm"
+                            variant="outline-dark"
+                            onClick={() => setRatingBooking(b)}
+                            style={{ borderRadius: '10px', fontWeight: 700 }}
+                          >
+                            ★ Rate
+                          </Button>
+                        )}
+
                         {isConfirmed && (
                           <>
                             <Button
@@ -528,11 +547,11 @@ export default function PassengerPage() {
                             <Button
                               size="sm"
                               variant="outline-danger"
-                              disabled={cancellingId === (b.bookingId || b.id)}
-                              onClick={() => handleCancelBooking(b.bookingId || b.id)}
+                              disabled={cancellingId === bId}
+                              onClick={() => handleCancelBooking(bId)}
                               style={{ borderRadius: '10px' }}
                             >
-                              {cancellingId === (b.bookingId || b.id) ? '…' : 'Cancel'}
+                              {cancellingId === bId ? '…' : 'Cancel'}
                             </Button>
                           </>
                         )}
@@ -551,6 +570,13 @@ export default function PassengerPage() {
         show={!!receiptBooking}
         onHide={() => setReceiptBooking(null)}
         booking={receiptBooking}
+      />
+
+      <RatingModal
+        show={!!ratingBooking}
+        onHide={() => setRatingBooking(null)}
+        booking={ratingBooking}
+        onRated={() => setRatingVersion((v) => v + 1)}
       />
     </>
   );
