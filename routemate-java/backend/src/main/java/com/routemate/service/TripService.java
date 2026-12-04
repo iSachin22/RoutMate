@@ -1,6 +1,9 @@
 package com.routemate.service;
 
+import com.routemate.domain.Booking;
+import com.routemate.domain.BookingStatus;
 import com.routemate.domain.Trip;
+import com.routemate.domain.TripStatus;
 import com.routemate.domain.User;
 import com.routemate.domain.Waypoint;
 import com.routemate.dto.TripRequest;
@@ -8,40 +11,45 @@ import com.routemate.dto.TripResponse;
 import com.routemate.dto.TripSearchRequest;
 import com.routemate.dto.WaypointDto;
 import com.routemate.exception.ApiException;
+import com.routemate.repository.BookingRepository;
 import com.routemate.repository.TripRepository;
 import com.routemate.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** Publish trips, list driver trips, corridor search. */
+/** Publish trips, list driver trips, corridor search, and full CRUD lifecycle. */
 @Service
 public class TripService {
 
     private final TripRepository tripRepository;
     private final UserRepository userRepository;
+    private final BookingRepository bookingRepository;
     private final GeoService geoService;
     private final double corridorKm;
 
     public TripService(TripRepository tripRepository,
                        UserRepository userRepository,
+                       BookingRepository bookingRepository,
                        GeoService geoService,
                        @Value("${routemate.search.corridor-km:50}") double corridorKm) {
         this.tripRepository = tripRepository;
         this.userRepository = userRepository;
+        this.bookingRepository = bookingRepository;
         this.geoService = geoService;
         this.corridorKm = corridorKm;
     }
 
-    /** Publishes a trip. Enforces the LineString contract (&gt;= 2 valid coordinate pairs). */
+    /** Publishes a trip. Enforces the LineString contract (>= 2 valid coordinate pairs). */
     @Transactional
     public TripResponse publishTrip(TripRequest request, UUID authenticatedDriverId) {
         validateTripPayload(request);
 
-        // driverId in the payload is informational — the JWT decides who drives.
         if (request.driverId() != null && !request.driverId().isBlank()
                 && !UUID.fromString(request.driverId()).equals(authenticatedDriverId)) {
             throw ApiException.forbidden("Unauthorized / Role Mismatch: driverId does not match the authenticated driver.");
@@ -75,10 +83,74 @@ public class TripService {
                 .toList();
     }
 
-    /**
-     * Corridor search: trips passing within {@code corridorKm} of BOTH pickup and
-     * drop, with pickup before drop along the route polyline.
-     */
+    /** PUT /api/v1/trips/{tripId} — Update seats, boot capacity, base fare, or departure time. */
+    @Transactional
+    public TripResponse updateTrip(UUID tripId,
+                                   Integer availableSeats,
+                                   Double availableBootKg,
+                                   BigDecimal baseFare,
+                                   Instant departureTime,
+                                   UUID authenticatedDriverId) {
+        Trip trip = requireOwnedTrip(tripId, authenticatedDriverId);
+        if (trip.getStatus() == TripStatus.COMPLETED || trip.getStatus() == TripStatus.CANCELLED) {
+            throw ApiException.badRequest("Completed or cancelled trips cannot be edited.");
+        }
+        if (availableSeats != null) {
+            if (availableSeats < 0) throw ApiException.badRequest("availableSeats must be 0 or more.");
+            trip.setAvailableSeats(availableSeats);
+        }
+        if (availableBootKg != null) {
+            if (availableBootKg < 0) throw ApiException.badRequest("availableBootKg must be 0 or more.");
+            trip.setAvailableBootKg(availableBootKg);
+        }
+        if (baseFare != null) {
+            if (baseFare.signum() <= 0) throw ApiException.badRequest("baseFare must be positive.");
+            trip.setBaseFare(baseFare);
+        }
+        if (departureTime != null) {
+            trip.setDepartureTime(departureTime);
+        }
+        tripRepository.save(trip);
+        return TripResponse.from(trip);
+    }
+
+    /** PATCH /api/v1/trips/{tripId}/status — Transition trip status (IN_PROGRESS / COMPLETED / CANCELLED). */
+    @Transactional
+    public TripResponse updateTripStatus(UUID tripId, String statusRaw, UUID authenticatedDriverId) {
+        Trip trip = requireOwnedTrip(tripId, authenticatedDriverId);
+        if (statusRaw == null || statusRaw.isBlank()) {
+            throw ApiException.badRequest("status is required.");
+        }
+        TripStatus nextStatus;
+        try {
+            nextStatus = TripStatus.valueOf(statusRaw.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("Invalid status. Allowed: SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED.");
+        }
+
+        trip.setStatus(nextStatus);
+        if (nextStatus == TripStatus.CANCELLED) {
+            cancelActiveBookingsForTrip(tripId);
+        }
+        tripRepository.save(trip);
+        return TripResponse.from(trip);
+    }
+
+    /** DELETE /api/v1/trips/{tripId} — Deletes trip if no bookings exist, otherwise cancels trip & bookings cleanly. */
+    @Transactional
+    public void deleteOrCancelTrip(UUID tripId, UUID authenticatedDriverId) {
+        Trip trip = requireOwnedTrip(tripId, authenticatedDriverId);
+        List<Booking> bookings = bookingRepository.findByTripIdOrderByBookedAtDesc(tripId);
+        if (bookings.isEmpty()) {
+            tripRepository.delete(trip);
+            return;
+        }
+        cancelActiveBookingsForTrip(tripId);
+        trip.setStatus(TripStatus.CANCELLED);
+        tripRepository.save(trip);
+    }
+
+    /** Corridor search: trips passing within corridorKm of BOTH pickup and drop. */
     @Transactional(readOnly = true)
     public List<TripResponse> search(TripSearchRequest request) {
         validateCoordinate(request.pickupLat(), request.pickupLng(), "pickup");
@@ -99,7 +171,26 @@ public class TripService {
                 .toList();
     }
 
-    /* ---------------- validation with explicit messages ---------------- */
+    /* ---------------- helpers & validation ---------------- */
+
+    private Trip requireOwnedTrip(UUID tripId, UUID authenticatedDriverId) {
+        Trip trip = tripRepository.findById(tripId)
+                .orElseThrow(() -> ApiException.notFound("Trip not found."));
+        if (trip.getDriver() == null || !trip.getDriver().getId().equals(authenticatedDriverId)) {
+            throw ApiException.forbidden("Unauthorized / Role Mismatch: you do not own this trip.");
+        }
+        return trip;
+    }
+
+    private void cancelActiveBookingsForTrip(UUID tripId) {
+        List<Booking> bookings = bookingRepository.findByTripIdOrderByBookedAtDesc(tripId);
+        for (Booking b : bookings) {
+            if (b.getStatus() == BookingStatus.CONFIRMED) {
+                b.setStatus(BookingStatus.CANCELLED);
+                bookingRepository.save(b);
+            }
+        }
+    }
 
     private void validateTripPayload(TripRequest request) {
         if (request.originName() == null || request.originName().isBlank()) {
